@@ -3,81 +3,144 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Medical Article Credibility Checker</title>
+    <title>BioVeritas - Medical Article Credibility Checker</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h1>🏥 Medical Article Credibility Checker</h1>
-            <p class="subtitle">AI-Powered Detection of Fake Medical Information</p>
+    <div class="page-wrapper">
+        <header class="hero">
+            <h1 class="brand">Bio<span>Veritas</span></h1>
+            <p class="tagline">Evidence-based verification for medical information</p>
         </header>
 
-        <div class="main-content">
-            <div class="input-section">
-                <h2>Analyze Medical Article</h2>
-                <textarea 
-                    id="articleText" 
-                    placeholder="Paste the medical article or news text here for credibility analysis..."
-                    rows="10"
-                ></textarea>
-                <button id="analyzeBtn" onclick="analyzeArticle()">
-                    <span class="btn-text">Analyze Article</span>
-                    <span class="loader" style="display: none;"></span>
-                </button>
+        <section class="features-section">
+            <div class="feature-card">
+                <div class="feature-icon">🤖</div>
+                <h3>Multi-Model AI</h3>
+                <p>Logistic Regression, SVM, and Random Forest classifiers trained on verified medical literature</p>
             </div>
+            <div class="feature-card">
+                <div class="feature-icon">📚</div>
+                <h3>PubMed Integration</h3>
+                <p>Real-time cross-referencing with NCBI's database of 35M+ medical research articles</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🌐</div>
+                <h3>Wikipedia Medical</h3>
+                <p>Validates medical terminology against comprehensive health encyclopedia</p>
+            </div>
+        </section>
 
-            <div id="resultsContainer" class="results-container" style="display: none;">
-                <div class="results-header">
-                    <h2>Analysis Results</h2>
-                    <div id="overallScore" class="overall-score"></div>
+        <section class="how-it-works">
+            <h2>How It Works</h2>
+            <div class="steps-container">
+                <div class="step">
+                    <div class="step-number">1</div>
+                    <h4>NLP Processing</h4>
+                    <p>Text cleaning, lemmatization & TF-IDF vectorization</p>
+                </div>
+                <div class="step-arrow">→</div>
+                <div class="step">
+                    <div class="step-number">2</div>
+                    <h4>ML Analysis</h4>
+                    <p>Multiple classifiers generate predictions</p>
+                </div>
+                <div class="step-arrow">→</div>
+                <div class="step">
+                    <div class="step-number">3</div>
+                    <h4>API Verification</h4>
+                    <p>Cross-check with medical databases</p>
+                </div>
+                <div class="step-arrow">→</div>
+                <div class="step highlighted-step">
+                    <div class="step-number">4</div>
+                    <h4>Credibility Score</h4>
+                    <p>Combined reliability assessment</p>
+                </div>
+            </div>
+        </section>
+
+        <section class="analysis-section">
+            <h2 class="section-title">Article Text</h2>
+            <textarea 
+                id="articleText" 
+                placeholder="Revolutionary new herbal supplement completely cures all types of cancer in just 72 hours without any side effects. Thousands of doctors are hiding this secret natural remedy from pharmaceutical companies. This miracle plant extract destroys cancer cells instantly while making healthy cells stronger. No chemotherapy or radiation needed ever again."
+                rows="6"
+            ></textarea>
+            <button id="analyzeBtn" onclick="analyzeArticle()">
+                <span class="btn-text">Analyze Article</span>
+                <span class="loader" style="display: none;"></span>
+            </button>
+        </section>
+
+        <section id="resultsSection" class="results-section" style="display: none;">
+            <h2 class="section-title">Verification Report</h2>
+            
+            <div class="report-card">
+                <div class="assessment-header">
+                    <span class="assessment-label">ASSESSMENT</span>
+                    <span id="assessmentBadge" class="assessment-badge"></span>
                 </div>
 
-                <div class="analytics-grid">
-                    <div class="analytics-card">
+                <div class="credibility-container">
+                    <div class="credibility-label">
+                        <span>Credibility Score</span>
+                        <span id="credibilityPercent" class="credibility-percent">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div id="progressFill" class="progress-fill"></div>
+                    </div>
+                    <p class="model-confidence">Model confidence: <span id="modelConfidence">0%</span></p>
+                </div>
+
+                <div class="database-reference">
+                    <h3>Database Cross-Reference</h3>
+                    <div class="db-checks">
+                        <div id="pubmedCheck" class="db-check">
+                            <span class="check-icon">○</span>
+                            <span>PubMed</span>
+                        </div>
+                        <div id="wikipediaCheck" class="db-check">
+                            <span class="check-icon">○</span>
+                            <span>Wikipedia</span>
+                        </div>
+                    </div>
+                    <p id="pubmedDetails" class="db-details"></p>
+                </div>
+
+                <div class="medical-terms">
+                    <h3>Identified Medical Terms</h3>
+                    <div id="medicalTermsList" class="terms-list"></div>
+                </div>
+
+                <div class="sentence-analysis-section">
+                    <h3>Sentence-Level Analysis</h3>
+                    <div id="highlightedText" class="highlighted-article"></div>
+                    <div class="legend">
+                        <span class="legend-item"><span class="dot genuine"></span> Genuine</span>
+                        <span class="legend-item"><span class="dot uncertain"></span> Uncertain</span>
+                        <span class="legend-item"><span class="dot fake"></span> Fake/Suspicious</span>
+                    </div>
+                </div>
+
+                <div class="charts-grid">
+                    <div class="chart-card">
                         <h3>Credibility Breakdown</h3>
                         <canvas id="credibilityChart"></canvas>
                     </div>
-
-                    <div class="analytics-card">
+                    <div class="chart-card">
                         <h3>Sentence Analysis</h3>
                         <canvas id="sentenceChart"></canvas>
                     </div>
-
-                    <div class="analytics-card">
-                        <h3>Verification Sources</h3>
-                        <div id="verificationInfo" class="verification-info"></div>
-                    </div>
-
-                    <div class="analytics-card">
-                        <h3>Key Statistics</h3>
-                        <div id="statisticsInfo" class="statistics-info"></div>
-                    </div>
                 </div>
 
-                <div class="highlighted-text-section">
-                    <h3>Highlighted Article Analysis</h3>
-                    <div class="legend">
-                        <span class="legend-item">
-                            <span class="legend-color genuine"></span> Genuine
-                        </span>
-                        <span class="legend-item">
-                            <span class="legend-color uncertain"></span> Uncertain
-                        </span>
-                        <span class="legend-item">
-                            <span class="legend-color fake"></span> Fake/Suspicious
-                        </span>
-                    </div>
-                    <div id="highlightedText" class="highlighted-text"></div>
-                </div>
-
-                <div class="sentence-details-section">
-                    <h3>Detailed Sentence Analysis</h3>
-                    <div id="sentenceDetails" class="sentence-details"></div>
+                <div class="detailed-breakdown">
+                    <h3>Detailed Sentence Breakdown</h3>
+                    <div id="sentenceDetails" class="sentence-cards"></div>
                 </div>
             </div>
-        </div>
+        </section>
     </div>
 
     <script src="{{ url_for('static', filename='js/script.js') }}"></script>

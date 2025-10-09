@@ -44,38 +44,108 @@ async function analyzeArticle() {
 }
 
 function displayResults(results) {
-    const resultsContainer = document.getElementById('resultsContainer');
-    resultsContainer.style.display = 'block';
-    resultsContainer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const resultsSection = document.getElementById('resultsSection');
+    resultsSection.style.display = 'block';
+    resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     
-    displayOverallScore(results);
-    displayCredibilityChart(results);
-    displaySentenceChart(results);
-    displayVerificationInfo(results);
-    displayStatistics(results);
-    displayHighlightedText(results);
-    displaySentenceDetails(results);
+    displayAssessment(results);
+    displayCredibilityScore(results);
+    displayDatabaseReference(results);
+    displayMedicalTerms(results);
+    displaySentenceHighlighting(results);
+    displayCharts(results);
+    displayDetailedBreakdown(results);
 }
 
-function displayOverallScore(results) {
-    const overallScore = document.getElementById('overallScore');
-    const score = Math.round(results.credibility_score);
-    const reliability = results.reliability;
+function displayAssessment(results) {
+    const badge = document.getElementById('assessmentBadge');
+    const isFake = results.overall_prediction === 'Fake';
     
-    overallScore.className = 'overall-score';
-    if (reliability === 'High') {
-        overallScore.classList.add('score-high');
-    } else if (reliability === 'Medium') {
-        overallScore.classList.add('score-medium');
+    badge.textContent = isFake ? 'Fake' : 'Genuine';
+    badge.className = 'assessment-badge ' + (isFake ? 'fake' : 'genuine');
+}
+
+function displayCredibilityScore(results) {
+    const score = Math.round(results.credibility_score);
+    const confidence = Math.round(results.base_confidence);
+    
+    document.getElementById('credibilityPercent').textContent = score + '%';
+    document.getElementById('modelConfidence').textContent = confidence + '%';
+    
+    const progressFill = document.getElementById('progressFill');
+    progressFill.style.width = score + '%';
+    
+    progressFill.className = 'progress-fill';
+    if (score >= 70) {
+        progressFill.classList.add('high');
+    } else if (score >= 50) {
+        progressFill.classList.add('medium');
     } else {
-        overallScore.classList.add('score-low');
+        progressFill.classList.add('low');
+    }
+}
+
+function displayDatabaseReference(results) {
+    const pubmedCheck = document.getElementById('pubmedCheck');
+    const wikipediaCheck = document.getElementById('wikipediaCheck');
+    const pubmedDetails = document.getElementById('pubmedDetails');
+    
+    pubmedCheck.classList.remove('verified');
+    pubmedCheck.querySelector('.check-icon').textContent = '○';
+    pubmedCheck.querySelector('.check-icon').classList.remove('checked');
+    
+    wikipediaCheck.classList.remove('verified');
+    wikipediaCheck.querySelector('.check-icon').textContent = '○';
+    wikipediaCheck.querySelector('.check-icon').classList.remove('checked');
+    
+    pubmedDetails.textContent = '';
+    
+    const pubmedVerified = results.verification.pubmed.verified_keywords.length > 0;
+    const wikipediaVerified = results.verification.wikipedia.verified_terms.length > 0;
+    
+    if (pubmedVerified) {
+        pubmedCheck.classList.add('verified');
+        pubmedCheck.querySelector('.check-icon').textContent = '✓';
+        pubmedCheck.querySelector('.check-icon').classList.add('checked');
+        
+        const count = results.verification.pubmed.verified_keywords.length;
+        pubmedDetails.textContent = `Found ${count} related article${count > 1 ? 's' : ''} in PubMed`;
     }
     
-    overallScore.innerHTML = `
-        <div style="font-size: 2.5rem;">${score}%</div>
-        <div style="font-size: 1rem; opacity: 0.9;">Credibility Score</div>
-        <div style="font-size: 0.9rem; margin-top: 5px;">${reliability} Reliability</div>
-    `;
+    if (wikipediaVerified) {
+        wikipediaCheck.classList.add('verified');
+        wikipediaCheck.querySelector('.check-icon').textContent = '✓';
+        wikipediaCheck.querySelector('.check-icon').classList.add('checked');
+    }
+}
+
+function displayMedicalTerms(results) {
+    const termsList = document.getElementById('medicalTermsList');
+    
+    if (results.keywords && results.keywords.length > 0) {
+        termsList.innerHTML = results.keywords.map(term => 
+            `<span class="term-badge">${term}</span>`
+        ).join('');
+    } else {
+        termsList.innerHTML = '<span style="color: #5a7a8f;">No medical terms identified</span>';
+    }
+}
+
+function displaySentenceHighlighting(results) {
+    const highlightedText = document.getElementById('highlightedText');
+    const sentenceAnalyses = results.sentence_analysis;
+    
+    let html = '';
+    sentenceAnalyses.forEach(sentence => {
+        html += `<span class="sentence ${sentence.status}" title="Credibility: ${Math.round(sentence.credibility_score)}% | Confidence: ${Math.round(sentence.confidence)}%">${sentence.text}</span> `;
+    });
+    
+    highlightedText.innerHTML = html;
+}
+
+function displayCharts(results) {
+    displayCredibilityChart(results);
+    displaySentenceChart(results);
 }
 
 function displayCredibilityChart(results) {
@@ -92,16 +162,15 @@ function displayCredibilityChart(results) {
     credibilityChart = new Chart(ctx, {
         type: 'doughnut',
         data: {
-            labels: ['ML Confidence', 'API Verification Boost', 'Uncertainty'],
+            labels: ['ML Confidence', 'API Boost', 'Uncertainty'],
             datasets: [{
                 data: [mlScore, apiBoost, Math.max(0, 100 - finalScore)],
                 backgroundColor: [
-                    'rgba(102, 126, 234, 0.8)',
-                    'rgba(56, 239, 125, 0.8)',
-                    'rgba(255, 107, 107, 0.8)'
+                    '#3498db',
+                    '#28a745',
+                    '#dc3545'
                 ],
-                borderWidth: 2,
-                borderColor: '#fff'
+                borderWidth: 0
             }]
         },
         options: {
@@ -111,9 +180,9 @@ function displayCredibilityChart(results) {
                 legend: {
                     position: 'bottom',
                     labels: {
-                        padding: 15,
+                        padding: 12,
                         font: {
-                            size: 12
+                            size: 11
                         }
                     }
                 },
@@ -143,23 +212,18 @@ function displaySentenceChart(results) {
         data: {
             labels: ['Genuine', 'Uncertain', 'Fake'],
             datasets: [{
-                label: 'Number of Sentences',
+                label: 'Sentences',
                 data: [
                     analytics.genuine_sentences,
                     analytics.uncertain_sentences,
                     analytics.fake_sentences
                 ],
                 backgroundColor: [
-                    'rgba(56, 239, 125, 0.8)',
-                    'rgba(255, 217, 61, 0.8)',
-                    'rgba(255, 107, 107, 0.8)'
+                    '#28a745',
+                    '#ffc107',
+                    '#dc3545'
                 ],
-                borderWidth: 2,
-                borderColor: [
-                    'rgba(56, 239, 125, 1)',
-                    'rgba(255, 217, 61, 1)',
-                    'rgba(255, 107, 107, 1)'
-                ]
+                borderWidth: 0
             }]
         },
         options: {
@@ -182,100 +246,22 @@ function displaySentenceChart(results) {
     });
 }
 
-function displayVerificationInfo(results) {
-    const verificationInfo = document.getElementById('verificationInfo');
-    const verification = results.verification;
-    
-    const pubmedCount = verification.pubmed.verified_keywords.length;
-    const wikiCount = verification.wikipedia.verified_terms.length;
-    const totalBoost = verification.total_boost;
-    
-    verificationInfo.innerHTML = `
-        <div class="verification-item">
-            <span>PubMed Verified Keywords:</span>
-            <span class="badge ${pubmedCount > 0 ? 'badge-success' : 'badge-warning'}">${pubmedCount}</span>
-        </div>
-        <div class="verification-item">
-            <span>Wikipedia Verified Terms:</span>
-            <span class="badge ${wikiCount > 0 ? 'badge-success' : 'badge-warning'}">${wikiCount}</span>
-        </div>
-        <div class="verification-item">
-            <span>Total Credibility Boost:</span>
-            <span class="badge badge-info">+${totalBoost}%</span>
-        </div>
-        ${verification.pubmed.verified_keywords.length > 0 ? `
-        <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #e0e0e0;">
-            <strong>Verified Keywords:</strong>
-            <div style="margin-top: 8px;">
-                ${verification.pubmed.verified_keywords.map(kw => 
-                    `<span class="badge badge-success" style="margin: 3px;">${kw}</span>`
-                ).join('')}
-            </div>
-        </div>
-        ` : ''}
-    `;
-}
-
-function displayStatistics(results) {
-    const statisticsInfo = document.getElementById('statisticsInfo');
-    const analytics = results.analytics;
-    
-    statisticsInfo.innerHTML = `
-        <div class="stat-item">
-            <span>Total Sentences Analyzed:</span>
-            <strong>${analytics.total_sentences}</strong>
-        </div>
-        <div class="stat-item">
-            <span>Genuine Sentences:</span>
-            <strong style="color: #38ef7d;">${analytics.genuine_sentences} (${Math.round(analytics.genuine_percentage)}%)</strong>
-        </div>
-        <div class="stat-item">
-            <span>Uncertain Sentences:</span>
-            <strong style="color: #ffd93d;">${analytics.uncertain_sentences} (${Math.round(analytics.uncertain_percentage)}%)</strong>
-        </div>
-        <div class="stat-item">
-            <span>Fake/Suspicious Sentences:</span>
-            <strong style="color: #ff6b6b;">${analytics.fake_sentences} (${Math.round(analytics.fake_percentage)}%)</strong>
-        </div>
-        <div class="stat-item">
-            <span>Medical Keywords Found:</span>
-            <strong>${analytics.total_keywords}</strong>
-        </div>
-        <div class="stat-item">
-            <span>Keywords Verified:</span>
-            <strong>${analytics.verified_keywords}</strong>
-        </div>
-    `;
-}
-
-function displayHighlightedText(results) {
-    const highlightedText = document.getElementById('highlightedText');
-    const sentenceAnalyses = results.sentence_analysis;
-    
-    let html = '';
-    sentenceAnalyses.forEach(sentence => {
-        html += `<span class="sentence ${sentence.status}" title="Credibility: ${Math.round(sentence.credibility_score)}% | Confidence: ${Math.round(sentence.confidence)}%">${sentence.text}</span> `;
-    });
-    
-    highlightedText.innerHTML = html;
-}
-
-function displaySentenceDetails(results) {
+function displayDetailedBreakdown(results) {
     const sentenceDetails = document.getElementById('sentenceDetails');
     const sentenceAnalyses = results.sentence_analysis;
     
     let html = '';
     sentenceAnalyses.forEach((sentence, index) => {
         html += `
-            <div class="sentence-detail-card ${sentence.status}">
-                <div class="sentence-detail-header">
-                    <span class="sentence-number">Sentence ${index + 1}</span>
-                    <span class="badge ${sentence.status === 'genuine' ? 'badge-success' : sentence.status === 'uncertain' ? 'badge-warning' : 'badge-warning'}">${sentence.status.toUpperCase()}</span>
+            <div class="sentence-card ${sentence.status}">
+                <div class="sentence-card-header">
+                    <span class="sentence-num">Sentence ${index + 1}</span>
+                    <span class="sentence-badge ${sentence.status}">${sentence.status}</span>
                 </div>
-                <div class="sentence-text">${sentence.text}</div>
+                <div class="sentence-content">${sentence.text}</div>
                 <div class="sentence-metrics">
                     <div class="metric">
-                        <span class="metric-label">Credibility Score</span>
+                        <span class="metric-label">Credibility</span>
                         <span class="metric-value">${Math.round(sentence.credibility_score)}%</span>
                     </div>
                     <div class="metric">
