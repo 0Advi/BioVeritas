@@ -8,12 +8,15 @@ This is an enhanced Flask-based web application that detects fake medical articl
 
 ## Recent Changes
 
-### October 09, 2025 - Major Enhancement Release
+### October 09, 2025 - BioVeritas Professional Redesign
+- **Complete UI/UX Overhaul**: Redesigned interface with professional "BioVeritas" branding matching clean, minimalist aesthetic
 - **Sentence-Level Analysis**: Implemented granular analysis that evaluates each sentence individually and tags fake/suspicious parts
 - **Data Visualization**: Integrated Chart.js for interactive analytics (credibility breakdown, sentence analysis charts)
 - **Visual Highlighting System**: Color-coded sentence highlighting (red for fake, yellow for uncertain, green for genuine)
-- **Modernized UI/UX**: Complete redesign with gradient themes, smooth animations, and responsive layout
-- **Enhanced Analytics Dashboard**: Real-time statistics showing fake vs genuine sentence ratios, keyword verification, and source attribution
+- **Professional Theme**: Light blue/white color scheme with clean cards, modern typography, and smooth animations
+- **Feature Showcase**: Added feature cards and "How It Works" section explaining the 4-step verification process
+- **Enhanced Verification Report**: Clean assessment badges, progress bars, database checkmarks, and medical term tags
+- **Bug Fix**: Resolved database verification reset issue to prevent stale checkmarks between analyses
 
 ## User Preferences
 
@@ -32,7 +35,8 @@ This is an enhanced Flask-based web application that detects fake medical articl
 - `api_utils.py` - External API verification (PubMed, Wikipedia)
 
 **Frontend**: HTML5 + CSS3 + Vanilla JavaScript
-- Modern gradient-based design with purple/blue theme
+- Professional "BioVeritas" branding with light blue/white theme
+- Clean, minimalist design with feature cards and workflow visualization
 - Chart.js for data visualizations
 - Interactive sentence highlighting system
 - Responsive design for mobile/desktop
