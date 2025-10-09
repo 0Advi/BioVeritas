@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Medical Article Credibility Checker</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🏥 Medical Article Credibility Checker</h1>
+            <p class="subtitle">AI-Powered Detection of Fake Medical Information</p>
+        </header>
+
+        <div class="main-content">
+            <div class="input-section">
+                <h2>Analyze Medical Article</h2>
+                <textarea 
+                    id="articleText" 
+                    placeholder="Paste the medical article or news text here for credibility analysis..."
+                    rows="10"
+                ></textarea>
+                <button id="analyzeBtn" onclick="analyzeArticle()">
+                    <span class="btn-text">Analyze Article</span>
+                    <span class="loader" style="display: none;"></span>
+                </button>
+            </div>
+
+            <div id="resultsContainer" class="results-container" style="display: none;">
+                <div class="results-header">
+                    <h2>Analysis Results</h2>
+                    <div id="overallScore" class="overall-score"></div>
+                </div>
+
+                <div class="analytics-grid">
+                    <div class="analytics-card">
+                        <h3>Credibility Breakdown</h3>
+                        <canvas id="credibilityChart"></canvas>
+                    </div>
+
+                    <div class="analytics-card">
+                        <h3>Sentence Analysis</h3>
+                        <canvas id="sentenceChart"></canvas>
+                    </div>
+
+                    <div class="analytics-card">
+                        <h3>Verification Sources</h3>
+                        <div id="verificationInfo" class="verification-info"></div>
+                    </div>
+
+                    <div class="analytics-card">
+                        <h3>Key Statistics</h3>
+                        <div id="statisticsInfo" class="statistics-info"></div>
+                    </div>
+                </div>
+
+                <div class="highlighted-text-section">
+                    <h3>Highlighted Article Analysis</h3>
+                    <div class="legend">
+                        <span class="legend-item">
+                            <span class="legend-color genuine"></span> Genuine
+                        </span>
+                        <span class="legend-item">
+                            <span class="legend-color uncertain"></span> Uncertain
+                        </span>
+                        <span class="legend-item">
+                            <span class="legend-color fake"></span> Fake/Suspicious
+                        </span>
+                    </div>
+                    <div id="highlightedText" class="highlighted-text"></div>
+                </div>
+
+                <div class="sentence-details-section">
+                    <h3>Detailed Sentence Analysis</h3>
+                    <div id="sentenceDetails" class="sentence-details"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>
