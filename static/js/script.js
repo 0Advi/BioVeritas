@@ -285,3 +285,63 @@ document.getElementById('articleText').addEventListener('keypress', function(e) 
         analyzeArticle();
     }
 });
+
+function animateHowItWorks() {
+    const steps = document.querySelectorAll('.step');
+    const arrows = document.querySelectorAll('.step-arrow');
+    let currentStep = 0;
+    
+    function activateStep(index) {
+        steps.forEach((step, i) => {
+            step.classList.remove('active');
+            if (i < index) {
+                step.classList.add('completed');
+            }
+        });
+        
+        arrows.forEach((arrow, i) => {
+            arrow.classList.remove('active');
+        });
+        
+        if (index < steps.length) {
+            steps[index].classList.add('active');
+            if (index > 0 && arrows[index - 1]) {
+                arrows[index - 1].classList.add('active');
+            }
+        }
+    }
+    
+    function animationLoop() {
+        activateStep(currentStep);
+        currentStep++;
+        
+        if (currentStep > steps.length) {
+            currentStep = 0;
+        }
+        
+        setTimeout(animationLoop, 2000);
+    }
+    
+    animationLoop();
+}
+
+function initializeAnimations() {
+    const howItWorksSection = document.querySelector('.how-it-works');
+    
+    if (howItWorksSection) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    animateHowItWorks();
+                    observer.disconnect();
+                }
+            });
+        }, { threshold: 0.3 });
+        
+        observer.observe(howItWorksSection);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    initializeAnimations();
+});
