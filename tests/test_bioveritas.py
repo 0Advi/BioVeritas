@@ -1,0 +1,169 @@
+"""Regression tests covering the defects found in the audit.
+
+Network calls are stubbed: these must pass offline and must not hammer NCBI.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from preprocess import TextPreprocessor  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def preprocessor():
+    return TextPreprocessor()
+
+
+@pytest.fixture(scope="module")
+def client():
+    import app as app_module
+
+    def fake_verify(keywords):
+        terms = list(keywords)[:5]
+        return {
+            "terms_checked": terms,
+            "pubmed": {
+                "verified_keywords": terms[:1],
+                "total_articles": 42,
+                "per_term": [],
+                "available": True,
+                "error": None,
+            },
+            "wikipedia": {
+                "verified_terms": [{"term": t, "summary": "stub"} for t in terms[:1]],
+                "available": True,
+                "error": None,
+            },
+            "coverage_summary": {
+                "pubmed_verified": min(1, len(terms)),
+                "wikipedia_verified": min(1, len(terms)),
+                "total_checked": len(terms),
+                "sources_available": True,
+            },
+        }
+
+    app_module.api_verifier.verify_keywords = fake_verify
+    app_module.app.config["TESTING"] = True
+    with app_module.app.test_client() as c:
+        yield c
+
+
+def analyze(client, text):
+    response = client.post("/predict", json={"text": text})
+    return response, response.get_json()
+
+
+# --- keyword extraction ---------------------------------------------------
+
+def test_keywords_use_word_boundaries(preprocessor):
+    """'therapy' must not be reported for the word 'chemotherapy'."""
+    keywords = preprocessor.extract_keywords("The patient received chemotherapy.")
+    assert "chemotherapy" in keywords
+    assert "therapy" not in keywords
+
+
+def test_keywords_ranked_by_salience_not_alphabetically(preprocessor):
+    text = (
+        "The clinical trial studied chemotherapy in leukemia. "
+        "The clinical trial reported on chemotherapy again. Asthma was noted once."
+    )
+    keywords = preprocessor.extract_keywords(text)
+    assert keywords[0] != "asthma", "alphabetical ordering has returned"
+    assert keywords.index("chemotherapy") < keywords.index("asthma")
+
+
+# --- request validation ---------------------------------------------------
+
+@pytest.mark.parametrize("payload", [{}, {"text": ""}, {"text": "too short"}])
+def test_short_or_missing_input_is_rejected(client, payload):
+    response = client.post("/predict", json=payload)
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
+def test_oversized_input_is_rejected(client):
+    response = client.post("/predict", json={"text": "a" * 20001})
+    assert response.status_code == 400
+
+
+def test_malformed_json_does_not_500(client):
+    response = client.post("/predict", data="not json", content_type="application/json")
+    assert response.status_code == 400
+
+
+# --- scoring consistency --------------------------------------------------
+
+def test_badge_and_score_never_contradict(client):
+    """A 'Fake' verdict must not be paired with a passing credibility score."""
+    samples = [
+        "Washing your hands with soap and water helps stop germs from spreading. "
+        "If you have a fever that will not go away, you should see a doctor.",
+        "Doctors are hiding that drinking bleach cures cancer instantly and Big Pharma "
+        "suppresses this miracle cure from the public.",
+        "A multicenter randomized trial found that statin therapy reduced LDL cholesterol "
+        "and lowered cardiovascular events in high-risk adults.",
+    ]
+    for text in samples:
+        _, data = analyze(client, text)
+        score = data["credibility_score"]
+        if data["overall_prediction"] == "Fake":
+            assert score < 50, f"Fake verdict with score {score}: {text[:40]}"
+        else:
+            assert score >= 50, f"Genuine verdict with score {score}: {text[:40]}"
+
+
+def test_literature_coverage_does_not_move_the_score(client):
+    """Coverage is context; it must not inflate credibility."""
+    _, data = analyze(
+        client,
+        "A secret herb cures diabetes in 48 hours but pharmaceutical companies "
+        "suppress it to protect insulin sales from the public.",
+    )
+    assert data["overall_prediction"] == "Fake"
+    assert data["credibility_score"] < 50
+
+
+# --- the style/truth confound --------------------------------------------
+
+def test_fabricated_claim_in_academic_language_is_not_trusted(client):
+    """The audit's headline failure: journal vocabulary is not evidence."""
+    _, data = analyze(
+        client,
+        "A randomized controlled trial published in The Lancet found that homeopathic "
+        "dilutions of arsenic increased five-year survival in stage IV pancreatic "
+        "cancer patients by 340% compared to chemotherapy.",
+    )
+    assert data["overall_prediction"] == "Fake"
+    assert data["reliability"] != "High"
+
+
+def test_accurate_advice_in_plain_language_is_not_rejected(client):
+    """The inverse failure: plain English is not a sign of falsehood."""
+    _, data = analyze(
+        client,
+        "Washing your hands with soap and water helps stop germs from spreading. "
+        "If you have a fever that will not go away, you should see a doctor.",
+    )
+    assert data["overall_prediction"] == "Genuine"
+
+
+# --- output safety --------------------------------------------------------
+
+def test_markup_in_input_is_returned_as_data(client):
+    """The API returns text verbatim; the client must render it via textContent."""
+    payload = 'The <img src=x onerror="alert(1)"> vaccine reduces pneumonia hospitalisation.'
+    _, data = analyze(client, payload)
+    assert data["sentence_analysis"], "expected at least one analysed sentence"
+    joined = " ".join(s["text"] for s in data["sentence_analysis"])
+    assert "<img" in joined
+
+
+def test_client_never_assigns_article_text_to_innerhtml():
+    """Guard against reintroducing the DOM XSS that was confirmed in the audit."""
+    script = (Path(__file__).resolve().parent.parent / "static/js/script.js").read_text()
+    for banned in ["innerHTML = html", ".innerHTML +=", "${sentence.text}", "${term}"]:
+        assert banned not in script, f"unsafe pattern reintroduced: {banned}"
