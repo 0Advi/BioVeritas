@@ -1,43 +1,60 @@
 let credibilityChart = null;
 let sentenceChart = null;
 
+/**
+ * Build an element with text set via textContent.
+ * Article text is never interpolated into innerHTML: pasting an article that
+ * contains markup (or a crafted <img onerror=...>) would otherwise execute it.
+ */
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+}
+
+function setStatus(message, isError) {
+    const status = document.getElementById('statusMessage');
+    status.textContent = message || '';
+    status.className = 'status-message' + (isError ? ' error' : '');
+    status.hidden = !message;
+}
+
 async function analyzeArticle() {
     const articleText = document.getElementById('articleText').value.trim();
-    
-    if (!articleText || articleText.length < 20) {
-        alert('Please enter a valid medical article (minimum 20 characters)');
+
+    if (articleText.length < 20) {
+        setStatus('Please enter a medical article of at least 20 characters.', true);
         return;
     }
-    
+
     const analyzeBtn = document.getElementById('analyzeBtn');
     const btnText = analyzeBtn.querySelector('.btn-text');
     const loader = analyzeBtn.querySelector('.loader');
-    
+
     analyzeBtn.disabled = true;
+    analyzeBtn.setAttribute('aria-busy', 'true');
     btnText.textContent = 'Analyzing...';
     loader.style.display = 'inline-block';
-    
+    setStatus('Analyzing article and checking medical literature...', false);
+
     try {
         const response = await fetch('/predict', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text: articleText })
         });
-        
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.error || 'Analysis failed');
-        }
-        
-        const results = await response.json();
-        displayResults(results);
-        
+
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || 'Analysis failed');
+
+        displayResults(payload);
+        setStatus('', false);
     } catch (error) {
-        alert('Error: ' + error.message);
+        setStatus(error.message, true);
     } finally {
         analyzeBtn.disabled = false;
+        analyzeBtn.removeAttribute('aria-busy');
         btnText.textContent = 'Analyze Article';
         loader.style.display = 'none';
     }
@@ -45,102 +62,122 @@ async function analyzeArticle() {
 
 function displayResults(results) {
     const resultsSection = document.getElementById('resultsSection');
-    resultsSection.style.display = 'block';
-    resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    
+    resultsSection.hidden = false;
+
     displayAssessment(results);
     displayCredibilityScore(results);
-    displayDatabaseReference(results);
+    displayCoverage(results);
     displayMedicalTerms(results);
     displaySentenceHighlighting(results);
     displayCharts(results);
     displayDetailedBreakdown(results);
+
+    resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function displayAssessment(results) {
     const badge = document.getElementById('assessmentBadge');
     const isFake = results.overall_prediction === 'Fake';
-    
-    badge.textContent = isFake ? 'Fake' : 'Genuine';
+    badge.textContent = results.overall_prediction;
     badge.className = 'assessment-badge ' + (isFake ? 'fake' : 'genuine');
 }
 
 function displayCredibilityScore(results) {
     const score = Math.round(results.credibility_score);
-    const confidence = Math.round(results.base_confidence);
-    
+
     document.getElementById('credibilityPercent').textContent = score + '%';
-    document.getElementById('modelConfidence').textContent = confidence + '%';
-    
+    document.getElementById('modelConfidence').textContent =
+        Math.round(results.model_confidence) + '%';
+    document.getElementById('reliabilityBand').textContent = results.reliability;
+
     const progressFill = document.getElementById('progressFill');
     progressFill.style.width = score + '%';
-    
-    progressFill.className = 'progress-fill';
-    if (score >= 70) {
-        progressFill.classList.add('high');
-    } else if (score >= 50) {
-        progressFill.classList.add('medium');
-    } else {
-        progressFill.classList.add('low');
-    }
+    progressFill.className = 'progress-fill ' +
+        (score >= 70 ? 'high' : score >= 50 ? 'medium' : 'low');
+
+    const bar = document.getElementById('progressBar');
+    bar.setAttribute('aria-valuenow', String(score));
+    bar.setAttribute('aria-valuetext', score + '% credibility, ' + results.reliability + ' reliability');
 }
 
-function displayDatabaseReference(results) {
-    const pubmedCheck = document.getElementById('pubmedCheck');
-    const wikipediaCheck = document.getElementById('wikipediaCheck');
-    const pubmedDetails = document.getElementById('pubmedDetails');
-    
-    pubmedCheck.classList.remove('verified');
-    pubmedCheck.querySelector('.check-icon').textContent = '○';
-    pubmedCheck.querySelector('.check-icon').classList.remove('checked');
-    
-    wikipediaCheck.classList.remove('verified');
-    wikipediaCheck.querySelector('.check-icon').textContent = '○';
-    wikipediaCheck.querySelector('.check-icon').classList.remove('checked');
-    
-    pubmedDetails.textContent = '';
-    
-    const pubmedVerified = results.verification.pubmed.verified_keywords.length > 0;
-    const wikipediaVerified = results.verification.wikipedia.verified_terms.length > 0;
-    
-    if (pubmedVerified) {
-        pubmedCheck.classList.add('verified');
-        pubmedCheck.querySelector('.check-icon').textContent = '✓';
-        pubmedCheck.querySelector('.check-icon').classList.add('checked');
-        
-        const count = results.verification.pubmed.verified_keywords.length;
-        pubmedDetails.textContent = `Found ${count} related article${count > 1 ? 's' : ''} in PubMed`;
+/**
+ * Literature coverage is context, not corroboration. The copy here says so
+ * explicitly: a PubMed hit for a topic does not verify the article's claim.
+ */
+function displayCoverage(results) {
+    const coverage = results.coverage;
+    const pubmed = coverage.pubmed;
+    const wikipedia = coverage.wikipedia;
+
+    renderCheck('pubmedCheck', pubmed.available, pubmed.verified_keywords.length > 0);
+    renderCheck('wikipediaCheck', wikipedia.available, wikipedia.verified_terms.length > 0);
+
+    const details = document.getElementById('coverageDetails');
+    details.replaceChildren();
+
+    if (!pubmed.available && !wikipedia.available) {
+        details.appendChild(el('p', 'coverage-warning',
+            'Literature sources could not be reached, so no coverage information is available. ' +
+            'The credibility score above is based on the model alone.'));
+        return;
     }
-    
-    if (wikipediaVerified) {
-        wikipediaCheck.classList.add('verified');
-        wikipediaCheck.querySelector('.check-icon').textContent = '✓';
-        wikipediaCheck.querySelector('.check-icon').classList.add('checked');
+
+    if (coverage.terms_checked.length) {
+        details.appendChild(el('p', 'coverage-line',
+            'Terms looked up: ' + coverage.terms_checked.join(', ')));
     }
+
+    if (pubmed.verified_keywords.length) {
+        details.appendChild(el('p', 'coverage-line',
+            `${pubmed.verified_keywords.length} of ${coverage.terms_checked.length} terms appear in PubMed ` +
+            `(${pubmed.total_articles.toLocaleString()} indexed articles across those terms).`));
+    } else if (pubmed.available) {
+        details.appendChild(el('p', 'coverage-line', 'No matching terms found in PubMed.'));
+    }
+
+    // Wikipedia summaries were previously fetched and then thrown away.
+    wikipedia.verified_terms.forEach(entry => {
+        const item = el('details', 'coverage-summary');
+        item.appendChild(el('summary', null, entry.term));
+        item.appendChild(el('p', null, entry.summary));
+        details.appendChild(item);
+    });
+}
+
+function renderCheck(id, available, hit) {
+    const node = document.getElementById(id);
+    const icon = node.querySelector('.check-icon');
+    node.classList.toggle('verified', available && hit);
+    node.classList.toggle('unavailable', !available);
+    icon.textContent = !available ? '!' : hit ? '✓' : '○';
+    icon.classList.toggle('checked', available && hit);
+    node.setAttribute('aria-label',
+        node.dataset.source + ': ' +
+        (!available ? 'unavailable' : hit ? 'terms found' : 'no terms found'));
 }
 
 function displayMedicalTerms(results) {
     const termsList = document.getElementById('medicalTermsList');
-    
-    if (results.keywords && results.keywords.length > 0) {
-        termsList.innerHTML = results.keywords.map(term => 
-            `<span class="term-badge">${term}</span>`
-        ).join('');
-    } else {
-        termsList.innerHTML = '<span style="color: #5a7a8f;">No medical terms identified</span>';
+    termsList.replaceChildren();
+
+    if (!results.keywords || !results.keywords.length) {
+        termsList.appendChild(el('span', 'terms-empty', 'No medical terms identified'));
+        return;
     }
+    results.keywords.forEach(term => termsList.appendChild(el('span', 'term-badge', term)));
 }
 
 function displaySentenceHighlighting(results) {
-    const highlightedText = document.getElementById('highlightedText');
-    const sentenceAnalyses = results.sentence_analysis;
-    
-    let html = '';
-    sentenceAnalyses.forEach(sentence => {
-        html += `<span class="sentence ${sentence.status}" title="Credibility: ${Math.round(sentence.credibility_score)}% | Confidence: ${Math.round(sentence.confidence)}%">${sentence.text}</span> `;
+    const container = document.getElementById('highlightedText');
+    container.replaceChildren();
+
+    results.sentence_analysis.forEach(sentence => {
+        const span = el('span', 'sentence ' + sentence.status, sentence.text);
+        span.title = `Credibility: ${Math.round(sentence.credibility_score)}% | ` +
+                     `Confidence: ${Math.round(sentence.confidence)}%`;
+        container.appendChild(span);
+        container.appendChild(document.createTextNode(' '));
     });
-    
-    highlightedText.innerHTML = html;
 }
 
 function displayCharts(results) {
@@ -150,26 +187,17 @@ function displayCharts(results) {
 
 function displayCredibilityChart(results) {
     const ctx = document.getElementById('credibilityChart');
-    
-    if (credibilityChart) {
-        credibilityChart.destroy();
-    }
-    
-    const mlScore = Math.round(results.base_confidence);
-    const apiBoost = results.verification.total_boost;
-    const finalScore = Math.round(results.credibility_score);
-    
+    if (credibilityChart) credibilityChart.destroy();
+
+    const score = Math.round(results.credibility_score);
+
     credibilityChart = new Chart(ctx, {
         type: 'doughnut',
         data: {
-            labels: ['ML Confidence', 'API Boost', 'Uncertainty'],
+            labels: ['Credibility', 'Remainder'],
             datasets: [{
-                data: [mlScore, apiBoost, Math.max(0, 100 - finalScore)],
-                backgroundColor: [
-                    '#3498db',
-                    '#28a745',
-                    '#dc3545'
-                ],
+                data: [score, 100 - score],
+                backgroundColor: [score >= 70 ? '#28a745' : score >= 50 ? '#ffc107' : '#dc3545', '#e9ecef'],
                 borderWidth: 0
             }]
         },
@@ -177,22 +205,8 @@ function displayCredibilityChart(results) {
             responsive: true,
             maintainAspectRatio: true,
             plugins: {
-                legend: {
-                    position: 'bottom',
-                    labels: {
-                        padding: 12,
-                        font: {
-                            size: 11
-                        }
-                    }
-                },
-                tooltip: {
-                    callbacks: {
-                        label: function(context) {
-                            return context.label + ': ' + context.parsed + '%';
-                        }
-                    }
-                }
+                legend: { position: 'bottom', labels: { padding: 12, font: { size: 11 } } },
+                tooltip: { callbacks: { label: c => c.label + ': ' + c.parsed + '%' } }
             }
         }
     });
@@ -200,148 +214,113 @@ function displayCredibilityChart(results) {
 
 function displaySentenceChart(results) {
     const ctx = document.getElementById('sentenceChart');
-    
-    if (sentenceChart) {
-        sentenceChart.destroy();
-    }
-    
-    const analytics = results.analytics;
-    
+    if (sentenceChart) sentenceChart.destroy();
+
+    const a = results.analytics;
     sentenceChart = new Chart(ctx, {
         type: 'bar',
         data: {
             labels: ['Genuine', 'Uncertain', 'Fake'],
             datasets: [{
                 label: 'Sentences',
-                data: [
-                    analytics.genuine_sentences,
-                    analytics.uncertain_sentences,
-                    analytics.fake_sentences
-                ],
-                backgroundColor: [
-                    '#28a745',
-                    '#ffc107',
-                    '#dc3545'
-                ],
+                data: [a.genuine_sentences, a.uncertain_sentences, a.fake_sentences],
+                backgroundColor: ['#28a745', '#ffc107', '#dc3545'],
                 borderWidth: 0
             }]
         },
         options: {
             responsive: true,
             maintainAspectRatio: true,
-            plugins: {
-                legend: {
-                    display: false
-                }
-            },
-            scales: {
-                y: {
-                    beginAtZero: true,
-                    ticks: {
-                        stepSize: 1
-                    }
-                }
-            }
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } } }
         }
     });
+
+    // Charts are decorative for screen readers; give the same facts as text.
+    document.getElementById('chartSummary').textContent =
+        `${a.genuine_sentences} genuine, ${a.uncertain_sentences} uncertain and ` +
+        `${a.fake_sentences} fake of ${a.total_sentences} sentences analysed. ` +
+        `Overall credibility ${Math.round(results.credibility_score)}%.`;
 }
 
 function displayDetailedBreakdown(results) {
-    const sentenceDetails = document.getElementById('sentenceDetails');
-    const sentenceAnalyses = results.sentence_analysis;
-    
-    let html = '';
-    sentenceAnalyses.forEach((sentence, index) => {
-        html += `
-            <div class="sentence-card ${sentence.status}">
-                <div class="sentence-card-header">
-                    <span class="sentence-num">Sentence ${index + 1}</span>
-                    <span class="sentence-badge ${sentence.status}">${sentence.status}</span>
-                </div>
-                <div class="sentence-content">${sentence.text}</div>
-                <div class="sentence-metrics">
-                    <div class="metric">
-                        <span class="metric-label">Credibility</span>
-                        <span class="metric-value">${Math.round(sentence.credibility_score)}%</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-label">Confidence</span>
-                        <span class="metric-value">${Math.round(sentence.confidence)}%</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-label">Classification</span>
-                        <span class="metric-value">${sentence.label}</span>
-                    </div>
-                </div>
-            </div>
-        `;
+    const container = document.getElementById('sentenceDetails');
+    container.replaceChildren();
+
+    results.sentence_analysis.forEach((sentence, index) => {
+        const card = el('div', 'sentence-card ' + sentence.status);
+
+        const header = el('div', 'sentence-card-header');
+        header.appendChild(el('span', 'sentence-num', 'Sentence ' + (index + 1)));
+        header.appendChild(el('span', 'sentence-badge ' + sentence.status, sentence.status));
+        card.appendChild(header);
+
+        card.appendChild(el('div', 'sentence-content', sentence.text));
+
+        const metrics = el('div', 'sentence-metrics');
+        [
+            ['Credibility', Math.round(sentence.credibility_score) + '%'],
+            ['Confidence', Math.round(sentence.confidence) + '%'],
+            ['Classification', sentence.label],
+            ['Medical terms', String(sentence.medical_terms_found)]
+        ].forEach(([label, value]) => {
+            const metric = el('div', 'metric');
+            metric.appendChild(el('span', 'metric-label', label));
+            metric.appendChild(el('span', 'metric-value', value));
+            metrics.appendChild(metric);
+        });
+        card.appendChild(metrics);
+
+        container.appendChild(card);
     });
-    
-    sentenceDetails.innerHTML = html;
 }
 
-document.getElementById('articleText').addEventListener('keypress', function(e) {
-    if (e.key === 'Enter' && e.ctrlKey) {
-        analyzeArticle();
-    }
+document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('analyzeBtn').addEventListener('click', analyzeArticle);
+    document.getElementById('articleText').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) analyzeArticle();
+    });
+    initializeAnimations();
 });
 
 function animateHowItWorks() {
     const steps = document.querySelectorAll('.step');
     const arrows = document.querySelectorAll('.step-arrow');
     let currentStep = 0;
-    
+
     function activateStep(index) {
         steps.forEach((step, i) => {
             step.classList.remove('active');
-            if (i < index) {
-                step.classList.add('completed');
-            }
+            step.classList.toggle('completed', i < index);
         });
-        
-        arrows.forEach((arrow, i) => {
-            arrow.classList.remove('active');
-        });
-        
+        arrows.forEach(arrow => arrow.classList.remove('active'));
         if (index < steps.length) {
             steps[index].classList.add('active');
-            if (index > 0 && arrows[index - 1]) {
-                arrows[index - 1].classList.add('active');
-            }
+            if (index > 0 && arrows[index - 1]) arrows[index - 1].classList.add('active');
         }
     }
-    
-    function animationLoop() {
+
+    (function loop() {
         activateStep(currentStep);
-        currentStep++;
-        
-        if (currentStep > steps.length) {
-            currentStep = 0;
-        }
-        
-        setTimeout(animationLoop, 2000);
-    }
-    
-    animationLoop();
+        currentStep = (currentStep + 1) % (steps.length + 1);
+        setTimeout(loop, 2000);
+    })();
 }
 
 function initializeAnimations() {
-    const howItWorksSection = document.querySelector('.how-it-works');
-    
-    if (howItWorksSection) {
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    animateHowItWorks();
-                    observer.disconnect();
-                }
-            });
-        }, { threshold: 0.3 });
-        
-        observer.observe(howItWorksSection);
-    }
-}
+    // Respect users who have asked for reduced motion.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-document.addEventListener('DOMContentLoaded', function() {
-    initializeAnimations();
-});
+    const section = document.querySelector('.how-it-works');
+    if (!section) return;
+
+    const observer = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) {
+                animateHowItWorks();
+                observer.disconnect();
+            }
+        });
+    }, { threshold: 0.3 });
+    observer.observe(section);
+}

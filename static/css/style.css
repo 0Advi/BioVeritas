@@ -684,3 +684,128 @@ button:disabled {
         grid-template-columns: 1fr;
     }
 }
+
+/* ---- Added: input hints, status messaging, coverage detail ---- */
+
+.input-hint {
+    font-size: 0.85rem;
+    color: #5a7a8f;
+    margin: 0.4rem 0 0.8rem;
+}
+
+.status-message {
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    background: #eef4f8;
+    color: #2c4a5e;
+}
+
+.status-message.error {
+    background: #fdecea;
+    color: #a12a1f;
+    border-left: 3px solid #dc3545;
+}
+
+.coverage-caveat {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #5a7a8f;
+    background: #f6f9fb;
+    border-left: 3px solid #b9d3e3;
+    padding: 0.6rem 0.9rem;
+    border-radius: 4px;
+    margin: 0 0 0.9rem;
+}
+
+.coverage-line {
+    margin: 0.35rem 0;
+    font-size: 0.9rem;
+    color: #2c4a5e;
+}
+
+.coverage-warning {
+    margin: 0.35rem 0;
+    font-size: 0.9rem;
+    color: #8a6100;
+    background: #fff8e6;
+    border-left: 3px solid #ffc107;
+    padding: 0.6rem 0.9rem;
+    border-radius: 4px;
+}
+
+.coverage-summary {
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
+}
+
+.coverage-summary summary {
+    cursor: pointer;
+    color: #2c6a94;
+    font-weight: 600;
+}
+
+.coverage-summary p {
+    margin: 0.4rem 0 0;
+    color: #47616f;
+    line-height: 1.5;
+}
+
+.db-check.unavailable {
+    opacity: 0.65;
+}
+
+.db-check.unavailable .check-icon {
+    color: #ffc107;
+    font-weight: 700;
+}
+
+.chart-summary {
+    font-size: 0.9rem;
+    color: #47616f;
+    margin: 0.5rem 0 1rem;
+    line-height: 1.5;
+}
+
+.terms-empty {
+    color: #5a7a8f;
+}
+
+/* Visible keyboard focus for every interactive control. */
+button:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+    outline: 3px solid #2c6a94;
+    outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+    .charts-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .steps-container {
+        flex-direction: column;
+    }
+
+    .step-arrow {
+        transform: rotate(90deg);
+    }
+
+    .sentence-metrics {
+        flex-wrap: wrap;
+        gap: 0.6rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
