@@ -107,23 +107,35 @@ class TextPreprocessor:
         return self.preprocess(sentence)
     
     def extract_keywords(self, text):
+        """Return medical terms found in `text`, most salient first.
+
+        Ordering matters: downstream code only looks up the first handful of
+        terms. Returning them alphabetically meant an article about
+        chemotherapy and leukaemia would get "asthma" looked up simply
+        because it sorts earlier. Terms are ranked by how often they occur,
+        then by specificity (multi-word terms are more informative than
+        single words), then alphabetically as a stable tiebreak.
+        """
         text_lower = text.lower()
         found_keywords = set()
-        
-        for category, terms in self.medical_terms.items():
-            for term in terms:
-                if term in text_lower:
-                    found_keywords.add(term)
-        
-        pattern = r'\b(' + '|'.join(re.escape(term) for term in self.all_medical_keywords) + r')\b'
-        regex_matches = re.findall(pattern, text_lower)
-        found_keywords.update(regex_matches)
-        
+
+        # Word-boundary matching only. A plain substring test reports
+        # "therapy" inside "chemotherapy" and "clinic" inside "clinical",
+        # which floods the results with terms the article never used.
+        pattern = r'\b(' + '|'.join(
+            re.escape(term) for term in sorted(self.all_medical_keywords, key=len, reverse=True)
+        ) + r')\b'
+        found_keywords.update(re.findall(pattern, text_lower))
+
         additional_medical_pattern = r'\b(covid[-\s]?19|sars[-\s]?cov[-\s]?2|h1n1|hiv|aids|ebola|zika)\b'
-        additional_matches = re.findall(additional_medical_pattern, text_lower)
-        found_keywords.update(additional_matches)
-        
-        return sorted(list(found_keywords))
+        found_keywords.update(re.findall(additional_medical_pattern, text_lower))
+
+        def salience(term):
+            occurrences = text_lower.count(term)
+            word_count = len(term.split())
+            return (-occurrences, -word_count, term)
+
+        return sorted(found_keywords, key=salience)
     
     def count_medical_terms(self, text):
         keywords = self.extract_keywords(text)
