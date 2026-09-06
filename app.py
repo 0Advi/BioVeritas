@@ -5,6 +5,7 @@ from flask import Flask, jsonify, render_template, request
 from api_utils import APIVerifier
 from model_train import MedicalArticleClassifier
 from preprocess import TextPreprocessor
+from signals import analyze_signals
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "dev-secret-key-change-in-production")
@@ -31,6 +32,10 @@ if not classifier.load_model():
         f"{metrics['cv_splits']}-fold CV accuracy {metrics['accuracy']:.1%} "
         f"(+/- {metrics['accuracy_std']:.1%})"
     )
+
+# NLTK loads the WordNet corpus lazily on first lemmatisation, which costs
+# about five seconds. Pay it at startup so no user request wears it.
+classifier.predict_sentences(["warming the lemmatiser corpus at startup"])
 
 
 def _reliability_band(score):
@@ -76,16 +81,20 @@ def predict():
 
         overall = classifier.predict(article_text)
 
+        sentences = [
+            sentence
+            for sentence in preprocessor.split_sentences(article_text)
+            if len(sentence.strip()) > 10
+        ]
+        # One batched pass over the ensemble instead of one call per
+        # sentence; roughly 25x faster on a long article.
+        sentence_results = classifier.predict_sentences(sentences)
+
         sentence_analyses = []
         counts = {"fake": 0, "genuine": 0, "uncertain": 0}
 
-        for idx, sentence in enumerate(preprocessor.split_sentences(article_text)):
-            if len(sentence.strip()) <= 10:
-                continue
-
-            result = classifier.predict_sentence(sentence)
+        for idx, (sentence, result) in enumerate(zip(sentences, sentence_results)):
             score = result["credibility_score"]
-
             if score < FAKE_BELOW:
                 status = "fake"
             elif score > GENUINE_ABOVE:
@@ -108,6 +117,8 @@ def predict():
 
         keywords = preprocessor.extract_keywords(article_text)
         coverage = api_verifier.verify_keywords(keywords)
+        signals = analyze_signals(article_text)
+        explanation = classifier.explain(article_text)
 
         # The credibility score IS the model's genuine-probability. Literature
         # coverage is reported next to it as context but deliberately does not
@@ -125,6 +136,8 @@ def predict():
             "genuine_percentage": counts["genuine"] / total * 100,
             "uncertain_percentage": counts["uncertain"] / total * 100,
             "total_keywords": len(keywords),
+            "warning_signs": signals["warning_count"],
+            "evidence_markers": signals["evidence_count"],
             "terms_checked": len(coverage["terms_checked"]),
             "pubmed_hits": coverage["coverage_summary"]["pubmed_verified"],
             "wikipedia_hits": coverage["coverage_summary"]["wikipedia_verified"],
@@ -139,6 +152,8 @@ def predict():
                 "sentence_analysis": sentence_analyses,
                 "keywords": keywords,
                 "coverage": coverage,
+                "signals": signals,
+                "explanation": explanation,
                 "analytics": analytics,
             }
         )
@@ -146,6 +161,29 @@ def predict():
     except Exception as exc:
         app.logger.exception("Prediction failed")
         return jsonify({"error": f"Analysis failed: {exc}"}), 500
+
+
+@app.route("/model-info", methods=["GET"])
+def model_info():
+    """Expose how the model was built and how well it actually scores.
+
+    A credibility tool that hides its own error rate is asking for more
+    trust than it has earned.
+    """
+    from dataset import quadrant_counts
+
+    return jsonify(
+        {
+            "metrics": classifier.metrics,
+            "dataset": quadrant_counts(),
+            "classifiers": ["LogisticRegression", "LinearSVC (calibrated)", "RandomForest"],
+            "limitations": [
+                "Judges how text is written, not whether its claims are true.",
+                "Literature coverage shows topic presence only; it does not verify claims.",
+                "Trained on a small curated corpus, so unfamiliar topics are less reliable.",
+            ],
+        }
+    )
 
 
 @app.route("/health", methods=["GET"])
