@@ -167,3 +167,103 @@ def test_client_never_assigns_article_text_to_innerhtml():
     script = (Path(__file__).resolve().parent.parent / "static/js/script.js").read_text()
     for banned in ["innerHTML = html", ".innerHTML +=", "${sentence.text}", "${term}"]:
         assert banned not in script, f"unsafe pattern reintroduced: {banned}"
+
+
+# --- preprocessing correctness -------------------------------------------
+
+def test_medical_terms_survive_preprocessing_readably(preprocessor):
+    """Terms must reach the model as readable tokens, not opaque placeholders.
+
+    The placeholder scheme this replaced inserted uppercase MEDTERM<n> markers
+    and then tried to restore them with a lowercase lookup that never matched,
+    so every medical term reached the model unreadable.
+    """
+    out = preprocessor.preprocess("Doctors ran a randomized controlled trial on the vaccine.")
+    assert "medterm" not in out.lower(), f"placeholder leaked into features: {out}"
+    assert "randomized_controlled_trial" in out
+    assert "vaccine" in out
+
+
+def test_preprocessing_does_not_corrupt_surrounding_words(preprocessor):
+    """Substring replacement previously turned 'doctors' into 'MEDTERM121s'."""
+    out = preprocessor.preprocess("Doctors treated the patients.")
+    assert "doctor" in out.split()
+
+
+# --- batching -------------------------------------------------------------
+
+def test_batched_and_single_sentence_scoring_agree():
+    from model_train import MedicalArticleClassifier
+
+    classifier = MedicalArticleClassifier()
+    assert classifier.load_model()
+
+    sentences = [
+        "A randomized controlled trial found the vaccine reduced hospitalisation.",
+        "Doctors are hiding that this miracle herb cures all cancer instantly.",
+    ]
+    batched = classifier.predict_sentences(sentences)
+    for sentence, batch_result in zip(sentences, batched):
+        single = classifier.predict_sentence(sentence)
+        assert single["label"] == batch_result["label"]
+        assert abs(single["credibility_score"] - batch_result["credibility_score"]) < 1e-6
+
+
+# --- signals --------------------------------------------------------------
+
+def test_warning_signs_detected_with_reasons():
+    from signals import analyze_signals
+
+    result = analyze_signals(
+        "Doctors are hiding that this miracle herb cures all cancer instantly "
+        "with no side effects."
+    )
+    assert result["warning_count"] >= 4
+    assert all(item["phrase"] and item["description"] for item in result["warnings"])
+
+
+def test_evidence_markers_do_not_imply_truth():
+    """A fabricated claim can cite a journal; markers are reported, not scored."""
+    from signals import analyze_signals
+
+    result = analyze_signals(
+        "A randomized controlled trial published in The Lancet found that homeopathic "
+        "arsenic increased survival by 340%."
+    )
+    assert result["evidence_count"] > 0, "markers should be reported honestly"
+
+
+def test_signals_do_not_change_the_score(client):
+    _, data = analyze(
+        client,
+        "A randomized controlled trial published in The Lancet found that homeopathic "
+        "dilutions of arsenic increased five-year survival in stage IV pancreatic "
+        "cancer patients by 340% compared to chemotherapy.",
+    )
+    assert data["signals"]["evidence_count"] > 0
+    assert data["overall_prediction"] == "Fake", "evidence markers must not rescue a fabrication"
+
+
+# --- explanation ----------------------------------------------------------
+
+def test_explanation_returns_readable_terms(client):
+    _, data = analyze(
+        client,
+        "Doctors are hiding that this miracle herb cures all cancer instantly "
+        "with no side effects whatsoever.",
+    )
+    explanation = data["explanation"]
+    assert explanation["available"]
+    terms = [t["term"] for t in explanation["supports_fake"]]
+    assert terms, "expected terms driving the fake verdict"
+    assert not any("medterm" in t.lower() for t in terms)
+
+
+# --- transparency ---------------------------------------------------------
+
+def test_model_info_reports_metrics_and_limitations(client):
+    payload = client.get("/model-info").get_json()
+    assert payload["metrics"]["n_samples"] > 0
+    assert 0 < payload["metrics"]["accuracy"] < 1, "a perfect score would signal leakage"
+    assert len(payload["classifiers"]) == 3
+    assert payload["limitations"], "the tool must state what it cannot do"

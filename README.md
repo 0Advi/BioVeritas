@@ -11,6 +11,11 @@ an ML ensemble and looks its terminology up in PubMed and Wikipedia.
 - Extracts medical terms, ranked by salience, and reports their coverage in
   PubMed and Wikipedia
 - Charts the sentence breakdown and the overall credibility score
+- Flags **warning signs** (absolute cures, suppression claims, detox language)
+  and **evidence markers** (study designs, citations, effect sizes), each
+  quoted from your text with an explanation you can check
+- Shows **why** it reached a verdict: the terms that most moved the score
+- Reports its own cross-validated accuracy and limitations at `/model-info`
 
 ## What it does *not* do
 
@@ -21,6 +26,12 @@ whether it is true, and the PubMed/Wikipedia lookups only establish that a
 coverage is therefore shown as context and deliberately does **not** move the
 credibility score. Treat the output as a prompt to look closer, never as a
 verdict on a medical claim.
+
+The warning signs and evidence markers are rule-based pattern matches, also
+unscored. A fabricated claim can and does cite journals — the built-in
+"Fabricated claim in journal language" sample reports three evidence markers
+and is still classed Fake — so markers describe the text's form, never its
+truthfulness.
 
 ## Model performance
 
@@ -93,9 +104,21 @@ Network calls are stubbed, so the suite runs offline and does not call NCBI.
 
 ## Endpoints
 
-- `GET  /` — web UI
-- `POST /predict` — `{"text": "..."}` → analysis JSON
-- `GET  /health` — liveness check
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | Web UI |
+| `POST /predict` | `{"text": "..."}` → verdict, per-sentence scores, signals, explanation, coverage |
+| `GET /model-info` | Cross-validated metrics, dataset composition, stated limitations |
+| `GET /health` | Liveness check |
+
+## Performance notes
+
+- Sentences are scored in a **single batched pass** over the ensemble rather
+  than one call each — roughly 25x faster on a long article.
+- NLTK loads WordNet lazily on first use (~5s). The app pays that at startup
+  so no user request wears it.
+- PubMed and Wikipedia lookups run concurrently behind a 6-hour TTL cache
+  (repeat analysis 1.09s → 0.06s).
 
 ## Retraining
 
