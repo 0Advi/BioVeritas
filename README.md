@@ -33,6 +33,55 @@ unscored. A fabricated claim can and does cite journals — the built-in
 and is still classed Fake — so markers describe the text's form, never its
 truthfulness.
 
+## PUBHEALTH finding
+
+Phase 1 of the roadmap replaced the hand-written corpus with
+[PUBHEALTH](https://github.com/neemakot/Health-Fact-Checking), 6,130 fact-checked
+public-health claims. `build_corpus.py` reproduces that corpus with provenance
+per sample.
+
+**It is disabled by default, because it makes the model worse at its job.**
+
+Cross-validation looked like an improvement — accuracy 82.4%, and the
+confidence interval tightened from ±5.0 to ±1.2 points because there were 55x
+more samples. Calibration improved too (Brier 0.162 → 0.118). Every headline
+number said ship it.
+
+The held-out probe said otherwise:
+
+| Probe quadrant | Curated corpus | PUBHEALTH-trained |
+|---|---|---|
+| genuine, academic | 100% | 93% |
+| genuine, plain | 100% | 100% |
+| fake, academic | 100% | **15%** |
+| fake, conspiratorial | 100% | **54%** |
+
+The PUBHEALTH-trained model scores *"drinking bleach cures cancer instantly"*
+as genuine at 53%. Two reasons:
+
+1. **Wrong kind of falsehood.** PUBHEALTH's `false` class is mostly incorrect
+   *facts* — a senator's voting record, a chain email — not health-misinformation
+   *rhetoric*. It never teaches the pattern this tool exists to detect.
+2. **Wrong register.** PUBHEALTH is fact-checked headlines and social claims, so
+   journal-style prose is absent from its training folds *and* its test folds.
+   Cross-validation therefore cannot see the failure.
+
+That second point is the general lesson: **a test set drawn from the same
+distribution as training cannot detect a domain gap.** The probe is a
+deliberately different distribution, which is the entire reason it works.
+
+To reproduce or to work on closing the gap:
+
+```bash
+python3 build_corpus.py
+BIOVERITAS_USE_CORPUS=1 python3 evaluate.py
+```
+
+What the corpus still needs before it can be enabled: health-misinformation
+rhetoric in the fake class, and academic-register text in **both** classes.
+Adding PubMed abstracts as genuine-only would not fix it — it would reintroduce
+the original style confound with a new source.
+
 ## Model performance
 
 Measured by 5-fold stratified cross-validation over 110 labelled samples:
@@ -94,13 +143,27 @@ Then open http://127.0.0.1:5001
 | `NCBI_EMAIL` | Contact address sent to NCBI, per their usage policy |
 | `NCBI_API_KEY` | Raises the NCBI rate limit from 3 to 10 requests/sec |
 
-## Tests
+## Tests and evaluation
 
 ```bash
-python3 -m pytest tests/ -q
+python3 -m pytest tests/ -q       # 25 tests, offline
+python3 evaluate.py               # CV metrics, calibration, held-out probe
 ```
 
-Network calls are stubbed, so the suite runs offline and does not call NCBI.
+Network calls are stubbed in the test suite, so it runs offline and does not
+call NCBI. `evaluate.py` prints the probe per quadrant and warns loudly when
+the probe is not actually held out — with the corpus disabled the app trains on
+every curated sample, and a 100% probe score then means nothing.
+
+CI runs both on every push and pull request and uploads the evaluation report.
+
+### Calibration
+
+Calibration switches itself on at 1,000 samples. Measured here: at n=110
+isotonic calibration improved Brier from 0.162 to 0.142 but cost 4.5 points of
+accuracy; at n=8,182 it reached 0.118 at no accuracy cost. Small calibration
+splits cannot estimate a reliable mapping, so below the threshold the raw
+ensemble is used.
 
 ## Endpoints
 
