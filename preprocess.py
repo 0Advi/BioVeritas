@@ -70,6 +70,14 @@ class TextPreprocessor:
         self.all_medical_keywords = []
         for category in self.medical_terms.values():
             self.all_medical_keywords.extend(category)
+
+        # Longest-first so "clinical trial" matches before "clinical".
+        self._medical_term_pattern = re.compile(
+            r'\b(' + '|'.join(
+                re.escape(term)
+                for term in sorted(set(self.all_medical_keywords), key=len, reverse=True)
+            ) + r')\b'
+        )
     
     def clean_text(self, text):
         text = text.lower()
@@ -78,28 +86,37 @@ class TextPreprocessor:
         return text.strip()
     
     def preprocess(self, text, preserve_medical_terms=True):
+        """Normalise text for the classifier.
+
+        Multi-word medical terms are joined with underscores
+        ("randomized controlled trial" -> "randomized_controlled_trial") so
+        tokenisation keeps them intact.
+
+        The previous implementation swapped each term for an opaque
+        "MEDTERM<n>" placeholder and tried to restore it afterwards. The
+        restore looked for a lowercase placeholder while the inserted one was
+        uppercase, so it never matched: every medical term reached the model
+        as an unreadable placeholder, and because the swap was a plain
+        substring replacement it also corrupted surrounding words
+        ("doctors" -> "MEDTERM121s"). Underscore joining needs no restore
+        step and keeps the features human-readable, which is what makes
+        model explanations legible.
+        """
         cleaned = self.clean_text(text)
-        
+
         if preserve_medical_terms:
-            protected_terms = {}
-            for idx, term in enumerate(self.all_medical_keywords):
-                if term in cleaned:
-                    placeholder = f"MEDTERM{idx}"
-                    protected_terms[placeholder] = term
-                    cleaned = cleaned.replace(term, placeholder)
-        
+            cleaned = self._medical_term_pattern.sub(
+                lambda m: m.group(0).replace(" ", "_").replace("-", "_"), cleaned
+            )
+
         tokens = word_tokenize(cleaned)
-        tokens = [self.lemmatizer.lemmatize(word) for word in tokens 
-                  if word not in self.stop_words and len(word) > 2]
-        
-        processed_text = ' '.join(tokens)
-        
-        if preserve_medical_terms:
-            for placeholder, original_term in protected_terms.items():
-                processed_text = processed_text.replace(placeholder.lower(), original_term)
-        
-        return processed_text
-    
+        tokens = [
+            token if "_" in token else self.lemmatizer.lemmatize(token)
+            for token in tokens
+            if token not in self.stop_words and len(token) > 2
+        ]
+        return " ".join(tokens)
+
     def split_sentences(self, text):
         return sent_tokenize(text)
     
@@ -107,23 +124,32 @@ class TextPreprocessor:
         return self.preprocess(sentence)
     
     def extract_keywords(self, text):
+        """Return medical terms found in `text`, most salient first.
+
+        Ordering matters: downstream code only looks up the first handful of
+        terms. Returning them alphabetically meant an article about
+        chemotherapy and leukaemia would get "asthma" looked up simply
+        because it sorts earlier. Terms are ranked by how often they occur,
+        then by specificity (multi-word terms are more informative than
+        single words), then alphabetically as a stable tiebreak.
+        """
         text_lower = text.lower()
         found_keywords = set()
-        
-        for category, terms in self.medical_terms.items():
-            for term in terms:
-                if term in text_lower:
-                    found_keywords.add(term)
-        
-        pattern = r'\b(' + '|'.join(re.escape(term) for term in self.all_medical_keywords) + r')\b'
-        regex_matches = re.findall(pattern, text_lower)
-        found_keywords.update(regex_matches)
-        
+
+        # Word-boundary matching only. A plain substring test reports
+        # "therapy" inside "chemotherapy" and "clinic" inside "clinical",
+        # which floods the results with terms the article never used.
+        found_keywords.update(self._medical_term_pattern.findall(text_lower))
+
         additional_medical_pattern = r'\b(covid[-\s]?19|sars[-\s]?cov[-\s]?2|h1n1|hiv|aids|ebola|zika)\b'
-        additional_matches = re.findall(additional_medical_pattern, text_lower)
-        found_keywords.update(additional_matches)
-        
-        return sorted(list(found_keywords))
+        found_keywords.update(re.findall(additional_medical_pattern, text_lower))
+
+        def salience(term):
+            occurrences = text_lower.count(term)
+            word_count = len(term.split())
+            return (-occurrences, -word_count, term)
+
+        return sorted(found_keywords, key=salience)
     
     def count_medical_terms(self, text):
         keywords = self.extract_keywords(text)

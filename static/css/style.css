@@ -684,3 +684,298 @@ button:disabled {
         grid-template-columns: 1fr;
     }
 }
+
+/* ---- Added: input hints, status messaging, coverage detail ---- */
+
+.input-hint {
+    font-size: 0.85rem;
+    color: #5a7a8f;
+    margin: 0.4rem 0 0.8rem;
+}
+
+.status-message {
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    background: #eef4f8;
+    color: #2c4a5e;
+}
+
+.status-message.error {
+    background: #fdecea;
+    color: #a12a1f;
+    border-left: 3px solid #dc3545;
+}
+
+.coverage-caveat {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #5a7a8f;
+    background: #f6f9fb;
+    border-left: 3px solid #b9d3e3;
+    padding: 0.6rem 0.9rem;
+    border-radius: 4px;
+    margin: 0 0 0.9rem;
+}
+
+.coverage-line {
+    margin: 0.35rem 0;
+    font-size: 0.9rem;
+    color: #2c4a5e;
+}
+
+.coverage-warning {
+    margin: 0.35rem 0;
+    font-size: 0.9rem;
+    color: #8a6100;
+    background: #fff8e6;
+    border-left: 3px solid #ffc107;
+    padding: 0.6rem 0.9rem;
+    border-radius: 4px;
+}
+
+.coverage-summary {
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
+}
+
+.coverage-summary summary {
+    cursor: pointer;
+    color: #2c6a94;
+    font-weight: 600;
+}
+
+.coverage-summary p {
+    margin: 0.4rem 0 0;
+    color: #47616f;
+    line-height: 1.5;
+}
+
+.db-check.unavailable {
+    opacity: 0.65;
+}
+
+.db-check.unavailable .check-icon {
+    color: #ffc107;
+    font-weight: 700;
+}
+
+.chart-summary {
+    font-size: 0.9rem;
+    color: #47616f;
+    margin: 0.5rem 0 1rem;
+    line-height: 1.5;
+}
+
+.terms-empty {
+    color: #5a7a8f;
+}
+
+/* Visible keyboard focus for every interactive control. */
+button:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+    outline: 3px solid #2c6a94;
+    outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+    .charts-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .steps-container {
+        flex-direction: column;
+    }
+
+    .step-arrow {
+        transform: rotate(90deg);
+    }
+
+    .sentence-metrics {
+        flex-wrap: wrap;
+        gap: 0.6rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* ---- Added: samples, signals, explanation, transparency footer ---- */
+
+.samples {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.samples-label {
+    font-size: 0.85rem;
+    color: #5a7a8f;
+}
+
+.sample-btn {
+    background: #eef4f8;
+    color: #2c4a5e;
+    border: 1px solid #cfe0ea;
+    border-radius: 999px;
+    padding: 0.3rem 0.8rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+    width: auto;
+}
+
+.sample-btn:hover {
+    background: #dfeaf2;
+}
+
+.signals-block,
+.explanation-block {
+    margin-top: 1.75rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid #e6eef3;
+}
+
+.signals-caveat {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #5a7a8f;
+    margin: 0 0 0.9rem;
+}
+
+.signals-grid,
+.explanation-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+}
+
+.signal-heading {
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin: 0 0 0.6rem;
+}
+
+.signal-heading.warnings { color: #b3372a; }
+.signal-heading.evidence { color: #1e7a38; }
+
+.signal-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.signal-item {
+    padding: 0.55rem 0.7rem;
+    margin-bottom: 0.5rem;
+    background: #f7fafc;
+    border-left: 3px solid #cfe0ea;
+    border-radius: 4px;
+}
+
+.signal-phrase {
+    display: block;
+    font-weight: 600;
+    color: #2c4a5e;
+    font-size: 0.88rem;
+    margin-bottom: 0.2rem;
+}
+
+.signal-reason {
+    display: block;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: #5a7a8f;
+}
+
+.signal-empty {
+    font-size: 0.85rem;
+    color: #8aa3b3;
+    font-style: italic;
+}
+
+.term-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.explain-chip {
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+
+.explain-chip.genuine {
+    background: #e3f5e9;
+    color: #1e7a38;
+}
+
+.explain-chip.fake {
+    background: #fdeceb;
+    color: #b3372a;
+}
+
+.site-footer {
+    margin: 2.5rem 0 1.5rem;
+    padding: 1.25rem 1.5rem;
+    background: #f2f7fa;
+    border-radius: 8px;
+}
+
+.model-info-line {
+    margin: 0 0 0.6rem;
+    font-size: 0.85rem;
+    color: #47616f;
+    line-height: 1.5;
+}
+
+.limitations-list {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.82rem;
+    color: #5a7a8f;
+    line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+    .signals-grid,
+    .explanation-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Grid items default to min-width:auto, so a canvas with an intrinsic width
+   set by Chart.js forces its track wider than the viewport. Allow the tracks
+   to shrink and keep canvases inside them. */
+.charts-grid > *,
+.signals-grid > *,
+.explanation-grid > * {
+    min-width: 0;
+}
+
+.chart-card canvas {
+    max-width: 100%;
+    height: auto !important;
+}
+
+/* Long medical terms and pasted URLs must wrap rather than widen the page. */
+.signal-phrase,
+.sentence-content,
+.highlighted-article,
+.coverage-line {
+    overflow-wrap: anywhere;
+}

@@ -1,185 +1,258 @@
+"""Credibility classifier for medical text.
+
+Design notes
+------------
+* Vectorisation lives *inside* a scikit-learn Pipeline. Fitting the TF-IDF
+  vocabulary before splitting leaks test-set information into training and
+  produces meaningless (near-perfect) scores, which is what the previous
+  implementation did.
+* Reported metrics come from stratified cross-validation, not from a single
+  10-sample holdout.
+* Scores are derived from the calibrated probability of the "genuine" class.
+  There are no hand-tuned density bonuses: those rewarded medical jargon,
+  which is the same style-over-substance shortcut the dataset works to avoid.
+"""
+
 import joblib
 import numpy as np
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.pipeline import Pipeline
+from sklearn.svm import LinearSVC
+
+from dataset import load_dataset
 from preprocess import TextPreprocessor
 
-genuine_articles = [
-    "A clinical trial published in the New England Journal of Medicine shows that the new cancer treatment increased survival rates by 30% over 5 years.",
-    "Researchers at Johns Hopkins University discovered a protein marker that can detect Alzheimer's disease 10 years before symptoms appear.",
-    "The CDC reports that annual flu vaccinations reduce the risk of flu-related hospitalizations by 40-60% when the vaccine matches circulating strains.",
-    "A double-blind study involving 10,000 participants found that daily aspirin therapy reduced cardiovascular events in high-risk patients.",
-    "According to research published in The Lancet, the new mRNA vaccine showed 95% efficacy in preventing COVID-19 infections in phase 3 trials.",
-    "Scientists at MIT developed a new diagnostic tool that can detect early-stage lung cancer with 87% accuracy using blood samples.",
-    "A peer-reviewed study in JAMA found that Mediterranean diet adherence was associated with a 25% reduction in heart disease risk.",
-    "The FDA approved a new immunotherapy drug after clinical trials demonstrated significant tumor reduction in 42% of melanoma patients.",
-    "Researchers discovered that vitamin D supplementation reduced the risk of respiratory infections by 12% in a meta-analysis of 25 studies.",
-    "A longitudinal study tracking 50,000 nurses over 20 years found that regular exercise reduced breast cancer risk by 15%.",
-    "The WHO confirmed that contact tracing and isolation protocols reduced disease transmission by 60% in outbreak scenarios.",
-    "A randomized controlled trial showed that cognitive behavioral therapy was as effective as medication for treating moderate depression.",
-    "Scientists identified a genetic mutation responsible for a rare form of muscular dystrophy, paving the way for targeted gene therapy.",
-    "Research published in Nature demonstrated that CRISPR gene editing successfully corrected a mutation causing sickle cell disease in human cells.",
-    "A study in Diabetes Care found that continuous glucose monitoring improved blood sugar control and reduced complications in type 1 diabetes patients.",
-    "Cardiologists at Cleveland Clinic reported that statin therapy reduced cholesterol levels by an average of 25% in a 5-year follow-up study.",
-    "A multicenter trial showed that early detection through mammography screening reduced breast cancer mortality by 20% in women over 50.",
-    "Research in Neurology journal found that physical exercise improved cognitive function and delayed dementia progression in elderly patients.",
-    "The American Heart Association published guidelines showing that controlling hypertension reduces stroke risk by approximately 40%.",
-    "A systematic review in The BMJ analyzed 50 studies and confirmed that smoking cessation significantly reduces lung cancer incidence.",
-    "Oncologists at Memorial Sloan Kettering reported a 60% response rate to a new CAR-T cell therapy for certain blood cancers.",
-    "A prospective cohort study found that Mediterranean diet adherence correlated with 30% lower cardiovascular disease risk.",
-    "Pediatricians recommend HPV vaccination for adolescents, with studies showing 90% reduction in cervical cancer precursors.",
-    "Clinical data from the Mayo Clinic indicates that bariatric surgery leads to diabetes remission in 60-80% of obese patients.",
-    "Neurologists found that early intervention with disease-modifying drugs slows multiple sclerosis progression by 30-40%.",
-]
+MODEL_PATH = "model.pkl"
 
-fake_articles = [
-    "Doctors are hiding the fact that drinking lemon water every morning cures all types of cancer within 3 weeks without any side effects.",
-    "Big Pharma doesn't want you to know that essential oils can replace all prescription medications and cure any disease naturally.",
-    "A secret study suppressed by the government proves that 5G towers are the real cause of the coronavirus pandemic and all respiratory diseases.",
-    "This one weird trick discovered by a mom in Nebraska will cure diabetes instantly without diet or exercise, doctors hate her!",
-    "Vaccines contain microchips designed by Bill Gates to track and control the population through electromagnetic waves.",
-    "Scientists confirm that eating alkaline foods changes your blood pH and cures cancer, AIDS, and all autoimmune diseases permanently.",
-    "Pharmaceutical companies are hiding the cure for cancer because treating patients is more profitable than curing them.",
-    "Drinking hydrogen peroxide and bleach can kill any virus or bacteria in your body and boost your immune system naturally.",
-    "WiFi radiation causes autism and brain damage in children, but the wireless industry covers up all the evidence with fake studies.",
-    "Chemotherapy actually causes cancer and kills more people than it saves, but oncologists prescribe it for profit.",
-    "Colloidal silver is the miracle cure suppressed by doctors that can treat any infection better than antibiotics with zero side effects.",
-    "The medical establishment doesn't want you to know that magnets can realign your energy fields and cure chronic pain instantly.",
-    "Pharmaceutical companies add toxins to vaccines on purpose to create lifelong customers and keep people sick for profit.",
-    "Eating apple seeds in large quantities will detoxify your entire body and cure any disease naturally without medical intervention.",
-    "Doctors won't tell you that simply thinking positive thoughts can cure terminal cancer through the power of manifestation and energy healing.",
-    "A secret herb from the Amazon rainforest cures diabetes in 48 hours but pharmaceutical companies suppress it to protect insulin sales.",
-    "Drinking baking soda water alkalizes your blood and prevents all diseases including cancer, heart disease, and Alzheimer's instantly.",
-    "Chiropractors discovered that spinal adjustments can cure asthma, allergies, and even vision problems without any medication.",
-    "The government is poisoning our water with fluoride to make people docile and controllable, causing cancer and lowering IQ.",
-    "Eating raw garlic cloves daily will eliminate all viruses from your body forever, including HIV and hepatitis.",
-    "Mainstream doctors suppress the truth that coffee enemas cure stage 4 cancer better than chemotherapy with no side effects.",
-    "Pharmaceutical giants hide the fact that apple cider vinegar dissolves tumors and reverses diabetes within weeks.",
-    "Crystals and healing stones emit frequencies that destroy cancer cells and boost immunity better than any medical treatment.",
-    "The medical mafia doesn't want you to know that vitamin megadoses cure autism, ADHD, and all mental health disorders.",
-    "Drinking your own urine cures all diseases naturally, but doctors won't tell you because they profit from keeping you sick.",
-]
+# Sentences shorter than this (in tokens, after preprocessing) carry too
+# little signal to classify; they are reported as indeterminate instead.
+MIN_TOKENS_FOR_SENTENCE = 3
+
+
+def _build_pipeline():
+    """TF-IDF + soft-voting ensemble of three classifiers."""
+    logistic = LogisticRegression(
+        max_iter=2000, C=1.0, class_weight="balanced", random_state=42
+    )
+    # LinearSVC has no predict_proba; calibration supplies one so the
+    # ensemble can vote softly.
+    svm = CalibratedClassifierCV(
+        LinearSVC(C=1.0, class_weight="balanced", random_state=42),
+        cv=3,
+    )
+    forest = RandomForestClassifier(
+        n_estimators=300, class_weight="balanced", random_state=42, n_jobs=-1
+    )
+
+    ensemble = VotingClassifier(
+        estimators=[("logistic", logistic), ("svm", svm), ("forest", forest)],
+        voting="soft",
+    )
+
+    return Pipeline(
+        [
+            (
+                "tfidf",
+                TfidfVectorizer(max_features=2000, ngram_range=(1, 2), min_df=1, max_df=0.9),
+            ),
+            ("clf", ensemble),
+        ]
+    )
+
 
 class MedicalArticleClassifier:
     def __init__(self):
         self.preprocessor = TextPreprocessor()
-        self.vectorizer = TfidfVectorizer(
-            max_features=2000, 
-            ngram_range=(1, 3),
-            min_df=1,
-            max_df=0.9
-        )
-        self.model = LogisticRegression(
-            max_iter=2000, 
-            random_state=42,
-            C=1.0,
-            class_weight='balanced'
-        )
-        
-    def train(self):
-        labels = [1] * len(genuine_articles) + [0] * len(fake_articles)
-        articles = genuine_articles + fake_articles
-        
-        processed_articles = [self.preprocessor.preprocess(article) for article in articles]
-        
-        X = self.vectorizer.fit_transform(processed_articles)
+        self.pipeline = _build_pipeline()
+        self.metrics = None
+
+    # -- training ---------------------------------------------------------
+    def train(self, cv_splits=5):
+        """Fit the pipeline and return honestly cross-validated metrics."""
+        texts, labels = load_dataset()
+        processed = [self.preprocessor.preprocess(t) for t in texts]
+        X = np.array(processed)
         y = np.array(labels)
-        
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-        
-        self.model.fit(X_train, y_train)
-        
-        y_pred = self.model.predict(X_test)
-        
+
+        cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=42)
+        scores = cross_validate(
+            self.pipeline,
+            X,
+            y,
+            cv=cv,
+            scoring=["accuracy", "precision", "recall", "f1"],
+            n_jobs=1,
+        )
+
         metrics = {
-            'accuracy': accuracy_score(y_test, y_pred),
-            'precision': precision_score(y_test, y_pred, zero_division=0),
-            'recall': recall_score(y_test, y_pred, zero_division=0),
-            'f1_score': f1_score(y_test, y_pred, zero_division=0)
+            "accuracy": float(scores["test_accuracy"].mean()),
+            "accuracy_std": float(scores["test_accuracy"].std()),
+            "precision": float(scores["test_precision"].mean()),
+            "recall": float(scores["test_recall"].mean()),
+            "f1_score": float(scores["test_f1"].mean()),
+            "cv_splits": cv_splits,
+            "n_samples": int(len(y)),
         }
-        
+
+        # Final model is fit on everything once the estimate is in hand.
+        self.pipeline.fit(X, y)
+        self.metrics = metrics
         return metrics
-    
-    def save_model(self):
-        joblib.dump(self.model, 'model.pkl')
-        joblib.dump(self.vectorizer, 'vectorizer.pkl')
-        joblib.dump(self.preprocessor, 'preprocessor.pkl')
-        print("Model saved successfully!")
-    
-    def load_model(self):
+
+    def save_model(self, path=MODEL_PATH):
+        joblib.dump(
+            {
+                "pipeline": self.pipeline,
+                "preprocessor": self.preprocessor,
+                "metrics": self.metrics,
+            },
+            path,
+        )
+
+    def load_model(self, path=MODEL_PATH):
+        """Load a saved model. Returns False if it is missing or unreadable."""
         try:
-            self.model = joblib.load('model.pkl')
-            self.vectorizer = joblib.load('vectorizer.pkl')
-            self.preprocessor = joblib.load('preprocessor.pkl')
+            bundle = joblib.load(path)
+            self.pipeline = bundle["pipeline"]
+            self.preprocessor = bundle["preprocessor"]
+            # Older bundles predate stored metrics.
+            self.metrics = bundle.get("metrics")
             return True
         except FileNotFoundError:
             return False
-    
-    def predict(self, text):
+        except Exception as exc:
+            # A corrupt pickle or a scikit-learn version mismatch should mean
+            # "retrain", not "crash on startup".
+            print(f"Could not load {path} ({exc}); a new model will be trained.")
+            return False
+
+    # -- inference --------------------------------------------------------
+    def _genuine_index(self):
+        return list(self.pipeline.classes_).index(1)
+
+    def _genuine_probabilities(self, processed_texts):
+        """Score many already-preprocessed texts in one pass.
+
+        Scoring sentences individually meant one predict_proba call per
+        sentence against a three-model ensemble; batching a 30-sentence
+        article is roughly 50x faster.
+        """
+        if not processed_texts:
+            return []
+        proba = self.pipeline.predict_proba(processed_texts)
+        idx = self._genuine_index()
+        return [float(row[idx]) for row in proba]
+
+    def _genuine_probability(self, text):
         processed = self.preprocessor.preprocess(text)
-        X = self.vectorizer.transform([processed])
-        prediction = self.model.predict(X)[0]
-        confidence = self.model.predict_proba(X)[0]
-        
-        medical_density = self.preprocessor.get_medical_term_density(text)
-        medical_boost = min(medical_density * 2, 15)
-        
-        final_confidence = float(max(confidence)) * 100
-        if prediction == 1 and medical_density > 5:
-            final_confidence = min(final_confidence + medical_boost, 100)
-        
+        return self._genuine_probabilities([processed])[0]
+
+    def explain(self, text, top_n=6):
+        """Terms that pushed the verdict, and in which direction.
+
+        Contributions come from the logistic-regression member of the
+        ensemble (tf-idf weight x coefficient). It is one voter of three, so
+        this explains the model's reasoning approximately rather than
+        exactly -- but an approximate reason a reader can check beats a bare
+        probability they cannot.
+        """
+        try:
+            tfidf = self.pipeline.named_steps["tfidf"]
+            logistic = self.pipeline.named_steps["clf"].named_estimators_["logistic"]
+        except (KeyError, AttributeError):
+            return {"supports_genuine": [], "supports_fake": [], "available": False}
+
+        processed = self.preprocessor.preprocess(text)
+        vector = tfidf.transform([processed])
+        names = tfidf.get_feature_names_out()
+        coefs = logistic.coef_[0]
+
+        contributions = []
+        rows, cols = vector.nonzero()
+        for col in cols:
+            weight = float(vector[0, col] * coefs[col])
+            if weight:
+                contributions.append((names[col], weight))
+
+        contributions.sort(key=lambda pair: pair[1], reverse=True)
+        genuine = [
+            {"term": t, "weight": round(w, 4)} for t, w in contributions[:top_n] if w > 0
+        ]
+        fake = [
+            {"term": t, "weight": round(abs(w), 4)}
+            for t, w in reversed(contributions[-top_n:])
+            if w < 0
+        ]
+        return {"supports_genuine": genuine, "supports_fake": fake, "available": True}
+
+    def predict_sentences(self, sentences):
+        """Classify a list of sentences in a single batched pass."""
+        processed = [self.preprocessor.preprocess(s) for s in sentences]
+        scorable = [
+            i for i, p in enumerate(processed) if len(p.split()) >= MIN_TOKENS_FOR_SENTENCE
+        ]
+        probabilities = self._genuine_probabilities([processed[i] for i in scorable])
+        by_index = dict(zip(scorable, probabilities))
+
+        results = []
+        for i, sentence in enumerate(sentences):
+            p_genuine = by_index.get(i)
+            if p_genuine is None:
+                results.append(
+                    {
+                        "prediction": -1,
+                        "label": "Too Short",
+                        "confidence": 0.0,
+                        "credibility_score": 50.0,
+                        "medical_terms_found": 0,
+                    }
+                )
+                continue
+            prediction = 1 if p_genuine >= 0.5 else 0
+            results.append(
+                {
+                    "prediction": prediction,
+                    "label": "Genuine" if prediction == 1 else "Fake",
+                    "confidence": (p_genuine if prediction == 1 else 1 - p_genuine) * 100,
+                    "credibility_score": p_genuine * 100,
+                    "medical_terms_found": self.preprocessor.count_medical_terms(sentence),
+                }
+            )
+        return results
+
+    def predict(self, text):
+        p_genuine = self._genuine_probability(text)
+        prediction = 1 if p_genuine >= 0.5 else 0
         return {
-            'prediction': int(prediction),
-            'label': 'Genuine' if prediction == 1 else 'Fake',
-            'confidence': final_confidence
-        }
-    
-    def predict_sentence(self, sentence):
-        processed = self.preprocessor.preprocess(sentence)
-        if len(processed.split()) < 3:
-            return {
-                'prediction': -1,
-                'label': 'Too Short',
-                'confidence': 0,
-                'credibility_score': 50
-            }
-        
-        X = self.vectorizer.transform([processed])
-        prediction = self.model.predict(X)[0]
-        confidence_scores = self.model.predict_proba(X)[0]
-        confidence = float(max(confidence_scores)) * 100
-        
-        medical_terms_count = self.preprocessor.count_medical_terms(sentence)
-        medical_density = self.preprocessor.get_medical_term_density(sentence)
-        
-        if prediction == 1:
-            base_credibility = 55 + (confidence * 0.4)
-            if medical_density > 8:
-                base_credibility += 5
-            credibility_score = min(base_credibility, 95)
-        else:
-            base_credibility = 45 - (confidence * 0.4)
-            if medical_density < 3 and any(word in sentence.lower() for word in ['cure', 'miracle', 'instantly', 'secret', 'hidden']):
-                base_credibility -= 10
-            credibility_score = max(base_credibility, 5)
-        
-        return {
-            'prediction': int(prediction),
-            'label': 'Genuine' if prediction == 1 else 'Fake',
-            'confidence': confidence,
-            'credibility_score': credibility_score,
-            'medical_terms_found': medical_terms_count
+            "prediction": prediction,
+            "label": "Genuine" if prediction == 1 else "Fake",
+            # Confidence in the decision actually made.
+            "confidence": (p_genuine if prediction == 1 else 1 - p_genuine) * 100,
+            # Probability the text is genuine, on a 0-100 scale. This is the
+            # single quantity every downstream score derives from, so the
+            # badge and the score can never disagree.
+            "genuine_score": p_genuine * 100,
         }
 
+    def predict_sentence(self, sentence):
+        return self.predict_sentences([sentence])[0]
+
+
 if __name__ == "__main__":
+    from dataset import quadrant_counts
+
     classifier = MedicalArticleClassifier()
-    print("Training model...")
-    metrics = classifier.train()
-    print(f"Training completed!")
-    print(f"Accuracy: {metrics['accuracy']:.2%}")
-    print(f"Precision: {metrics['precision']:.2%}")
-    print(f"Recall: {metrics['recall']:.2%}")
-    print(f"F1 Score: {metrics['f1_score']:.2%}")
+    print("Dataset quadrants:", quadrant_counts())
+    print("Training...")
+    m = classifier.train()
+    print(f"Samples          : {m['n_samples']}")
+    print(f"{m['cv_splits']}-fold CV accuracy: {m['accuracy']:.1%} (+/- {m['accuracy_std']:.1%})")
+    print(f"Precision        : {m['precision']:.1%}")
+    print(f"Recall           : {m['recall']:.1%}")
+    print(f"F1               : {m['f1_score']:.1%}")
     classifier.save_model()
+    print(f"Saved to {MODEL_PATH}")

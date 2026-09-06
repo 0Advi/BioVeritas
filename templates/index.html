@@ -18,17 +18,17 @@
             <div class="feature-card">
                 <div class="feature-icon">🤖</div>
                 <h3>Multi-Model AI</h3>
-                <p>Logistic Regression, SVM, and Random Forest classifiers trained on verified medical literature</p>
+                <p>A soft-voting ensemble of Logistic Regression, SVM and Random Forest, trained on a labelled corpus of genuine and fabricated medical claims</p>
             </div>
             <div class="feature-card">
                 <div class="feature-icon">📚</div>
-                <h3>PubMed Integration</h3>
-                <p>Real-time cross-referencing with NCBI's database of 35M+ medical research articles</p>
+                <h3>PubMed Coverage</h3>
+                <p>Checks whether the article's key terms appear in NCBI's literature &mdash; useful context, not proof of a claim</p>
             </div>
             <div class="feature-card">
                 <div class="feature-icon">🌐</div>
-                <h3>Wikipedia Medical</h3>
-                <p>Validates medical terminology against comprehensive health encyclopedia</p>
+                <h3>Wikipedia Lookup</h3>
+                <p>Pulls reference summaries for the medical terminology found in the text</p>
             </div>
         </section>
 
@@ -44,13 +44,13 @@
                 <div class="step">
                     <div class="step-number">2</div>
                     <h4>ML Analysis</h4>
-                    <p>Multiple classifiers generate predictions</p>
+                    <p>Three classifiers vote on a single probability</p>
                 </div>
                 <div class="step-arrow">→</div>
                 <div class="step">
                     <div class="step-number">3</div>
-                    <h4>API Verification</h4>
-                    <p>Cross-check with medical databases</p>
+                    <h4>Literature Coverage</h4>
+                    <p>Look up key terms in medical databases</p>
                 </div>
                 <div class="step-arrow">→</div>
                 <div class="step highlighted-step">
@@ -62,19 +62,30 @@
         </section>
 
         <section class="analysis-section">
-            <h2 class="section-title">Article Text</h2>
-            <textarea 
-                id="articleText" 
+            <h2 class="section-title" id="articleLabel">Article Text</h2>
+            <textarea
+                id="articleText"
+                aria-labelledby="articleLabel"
+                aria-describedby="articleHint"
                 placeholder="Paste the medical article or health claim you want to verify..."
                 rows="6"
             ></textarea>
-            <button id="analyzeBtn" onclick="analyzeArticle()">
+            <p id="articleHint" class="input-hint">Minimum 20 characters. Press Ctrl+Enter (Cmd+Enter on Mac) to analyze.</p>
+            <div class="samples">
+                <span class="samples-label">Try an example:</span>
+                <button type="button" class="sample-btn" data-sample="genuine">Evidence-based claim</button>
+                <button type="button" class="sample-btn" data-sample="conspiracy">Conspiratorial claim</button>
+                <button type="button" class="sample-btn" data-sample="dressed">Fabricated claim in journal language</button>
+                <button type="button" class="sample-btn" data-sample="plain">Plain-language health advice</button>
+            </div>
+            <button id="analyzeBtn" type="button">
                 <span class="btn-text">Analyze Article</span>
                 <span class="loader" style="display: none;"></span>
             </button>
+            <p id="statusMessage" class="status-message" role="status" aria-live="polite" hidden></p>
         </section>
 
-        <section id="resultsSection" class="results-section" style="display: none;">
+        <section id="resultsSection" class="results-section" aria-live="polite" hidden>
             <h2 class="section-title">Verification Report</h2>
             
             <div class="report-card">
@@ -88,25 +99,71 @@
                         <span>Credibility Score</span>
                         <span id="credibilityPercent" class="credibility-percent">0%</span>
                     </div>
-                    <div class="progress-bar">
+                    <div class="progress-bar" id="progressBar" role="progressbar"
+                         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                         <div id="progressFill" class="progress-fill"></div>
                     </div>
-                    <p class="model-confidence">Model confidence: <span id="modelConfidence">0%</span></p>
+                    <p class="model-confidence">
+                        Model confidence: <span id="modelConfidence">0%</span>
+                        &middot; Reliability: <span id="reliabilityBand">-</span>
+                    </p>
+                </div>
+
+                <div class="signals-block">
+                    <h3>Warning Signs &amp; Evidence Markers</h3>
+                    <p class="signals-caveat">
+                        Phrase patterns found in your text, shown so you can judge them
+                        yourself. These are independent of the model and do not change the score.
+                    </p>
+                    <div class="signals-grid">
+                        <div class="signal-column">
+                            <h4 class="signal-heading warnings">Warning signs (<span id="warningCount">0</span>)</h4>
+                            <ul id="warningList" class="signal-list"></ul>
+                        </div>
+                        <div class="signal-column">
+                            <h4 class="signal-heading evidence">Evidence markers (<span id="evidenceCount">0</span>)</h4>
+                            <ul id="evidenceList" class="signal-list"></ul>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="explanation-block">
+                    <h3>Why This Verdict</h3>
+                    <p class="signals-caveat">
+                        Terms that most influenced the score, from the logistic-regression
+                        member of the ensemble. It is one voter of three, so this is an
+                        approximation of the model's reasoning.
+                    </p>
+                    <div class="explanation-grid">
+                        <div>
+                            <h4 class="signal-heading evidence">Pushed toward genuine</h4>
+                            <div id="explainGenuine" class="term-chips"></div>
+                        </div>
+                        <div>
+                            <h4 class="signal-heading warnings">Pushed toward fake</h4>
+                            <div id="explainFake" class="term-chips"></div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="database-reference">
-                    <h3>Database Cross-Reference</h3>
+                    <h3>Literature Coverage</h3>
+                    <p class="coverage-caveat">
+                        These lookups show whether the article's terminology appears in the
+                        medical literature. They provide context only and do not verify the
+                        article's specific claims, so they do not change the score above.
+                    </p>
                     <div class="db-checks">
-                        <div id="pubmedCheck" class="db-check">
-                            <span class="check-icon">○</span>
+                        <div id="pubmedCheck" class="db-check" data-source="PubMed">
+                            <span class="check-icon" aria-hidden="true">○</span>
                             <span>PubMed</span>
                         </div>
-                        <div id="wikipediaCheck" class="db-check">
-                            <span class="check-icon">○</span>
+                        <div id="wikipediaCheck" class="db-check" data-source="Wikipedia">
+                            <span class="check-icon" aria-hidden="true">○</span>
                             <span>Wikipedia</span>
                         </div>
                     </div>
-                    <p id="pubmedDetails" class="db-details"></p>
+                    <div id="coverageDetails" class="db-details"></div>
                 </div>
 
                 <div class="medical-terms">
@@ -124,14 +181,16 @@
                     </div>
                 </div>
 
+                <p id="chartSummary" class="chart-summary"></p>
+
                 <div class="charts-grid">
                     <div class="chart-card">
-                        <h3>Credibility Breakdown</h3>
-                        <canvas id="credibilityChart"></canvas>
+                        <h3 id="credChartTitle">Credibility Breakdown</h3>
+                        <canvas id="credibilityChart" role="img" aria-labelledby="credChartTitle chartSummary"></canvas>
                     </div>
                     <div class="chart-card">
-                        <h3>Sentence Analysis</h3>
-                        <canvas id="sentenceChart"></canvas>
+                        <h3 id="sentChartTitle">Sentence Analysis</h3>
+                        <canvas id="sentenceChart" role="img" aria-labelledby="sentChartTitle chartSummary"></canvas>
                     </div>
                 </div>
 
@@ -141,6 +200,11 @@
                 </div>
             </div>
         </section>
+
+        <footer class="site-footer">
+            <p id="modelInfoLine" class="model-info-line"></p>
+            <ul id="limitationsList" class="limitations-list"></ul>
+        </footer>
     </div>
 
     <script src="{{ url_for('static', filename='js/script.js') }}"></script>
