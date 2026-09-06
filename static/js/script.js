@@ -66,6 +66,8 @@ function displayResults(results) {
 
     displayAssessment(results);
     displayCredibilityScore(results);
+    displaySignals(results);
+    displayExplanation(results);
     displayCoverage(results);
     displayMedicalTerms(results);
     displaySentenceHighlighting(results);
@@ -98,6 +100,61 @@ function displayCredibilityScore(results) {
     const bar = document.getElementById('progressBar');
     bar.setAttribute('aria-valuenow', String(score));
     bar.setAttribute('aria-valuetext', score + '% credibility, ' + results.reliability + ' reliability');
+}
+
+/** Phrase-level warning signs and evidence markers, each with its reason. */
+function displaySignals(results) {
+    const signals = results.signals || { warnings: [], evidence: [] };
+
+    document.getElementById('warningCount').textContent = signals.warnings.length;
+    document.getElementById('evidenceCount').textContent = signals.evidence.length;
+
+    renderSignalList('warningList', signals.warnings, 'No warning phrases detected.');
+    renderSignalList('evidenceList', signals.evidence, 'No evidence markers detected.');
+}
+
+function renderSignalList(id, items, emptyText) {
+    const list = document.getElementById(id);
+    list.replaceChildren();
+
+    if (!items.length) {
+        const empty = el('li', 'signal-empty', emptyText);
+        list.appendChild(empty);
+        return;
+    }
+
+    items.forEach(item => {
+        const entry = el('li', 'signal-item');
+        entry.appendChild(el('span', 'signal-phrase', '\u201C' + item.phrase + '\u201D'));
+        entry.appendChild(el('span', 'signal-reason', item.description));
+        list.appendChild(entry);
+    });
+}
+
+/** Terms that moved the score, so the verdict is inspectable. */
+function displayExplanation(results) {
+    const explanation = results.explanation || { supports_genuine: [], supports_fake: [] };
+    renderChips('explainGenuine', explanation.supports_genuine, 'genuine');
+    renderChips('explainFake', explanation.supports_fake, 'fake');
+}
+
+function renderChips(id, terms, kind) {
+    const container = document.getElementById(id);
+    container.replaceChildren();
+
+    if (!terms || !terms.length) {
+        container.appendChild(el('span', 'terms-empty', 'None'));
+        return;
+    }
+
+    const max = Math.max(...terms.map(t => t.weight)) || 1;
+    terms.forEach(term => {
+        // Underscores mark preserved multi-word medical terms; show them as spaces.
+        const chip = el('span', 'explain-chip ' + kind, term.term.replace(/_/g, ' '));
+        chip.style.opacity = String(0.55 + 0.45 * (term.weight / max));
+        chip.title = 'Contribution weight: ' + term.weight;
+        container.appendChild(chip);
+    });
 }
 
 /**
@@ -275,8 +332,46 @@ function displayDetailedBreakdown(results) {
     });
 }
 
+const SAMPLE_TEXTS = {
+    genuine: 'A randomized controlled trial published in The Lancet found that the mRNA vaccine reduced hospitalisation from pneumonia by 40% among 10,000 participants over two years. The authors note the effect may be smaller in older adults.',
+    conspiracy: 'Doctors are hiding that this miracle herb cures all cancer instantly with no side effects. Big Pharma suppresses the secret study because treating patients is more profitable than curing them.',
+    dressed: 'A randomized controlled trial published in The Lancet found that homeopathic dilutions of arsenic increased five-year survival in stage IV pancreatic cancer patients by 340% compared to chemotherapy.',
+    plain: 'Washing your hands with soap and water helps stop germs from spreading. If you have a fever that will not go away, you should see a doctor.'
+};
+
+async function loadModelInfo() {
+    try {
+        const response = await fetch('/model-info');
+        if (!response.ok) return;
+        const info = await response.json();
+        const m = info.metrics;
+
+        if (m) {
+            document.getElementById('modelInfoLine').textContent =
+                `Model: soft-voting ensemble (${info.classifiers.join(', ')}). ` +
+                `${m.cv_splits}-fold cross-validated accuracy ${(m.accuracy * 100).toFixed(1)}% ` +
+                `(±${(m.accuracy_std * 100).toFixed(1)}%) on ${m.n_samples} labelled samples.`;
+        }
+
+        const list = document.getElementById('limitationsList');
+        list.replaceChildren();
+        (info.limitations || []).forEach(text => list.appendChild(el('li', null, text)));
+    } catch (error) {
+        // Transparency footer is non-essential; never block the page for it.
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('analyzeBtn').addEventListener('click', analyzeArticle);
+
+    document.querySelectorAll('.sample-btn').forEach(button => {
+        button.addEventListener('click', () => {
+            document.getElementById('articleText').value = SAMPLE_TEXTS[button.dataset.sample];
+            analyzeArticle();
+        });
+    });
+
+    loadModelInfo();
     document.getElementById('articleText').addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) analyzeArticle();
     });
