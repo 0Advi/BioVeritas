@@ -1,4 +1,4 @@
-"""Training corpus for the credibility classifier.
+"""Training corpus and the held-out adversarial probe.
 
 The corpus is deliberately built as four quadrants:
 
@@ -15,6 +15,11 @@ The off-diagonal quadrants exist specifically to break that shortcut. Do not
 not make the academic-voice fakes sound crankier -- that would reintroduce
 the exact confound these examples are here to remove.
 """
+
+import json
+import os
+import random
+from pathlib import Path
 
 # --- Genuine, academic register -------------------------------------------
 GENUINE_ACADEMIC = [
@@ -150,12 +155,140 @@ FAKE_CONSPIRACY = [
 GENUINE_ARTICLES = GENUINE_ACADEMIC + GENUINE_PLAIN
 FAKE_ARTICLES = FAKE_ACADEMIC + FAKE_CONSPIRACY
 
+CORPUS_PATH = Path(__file__).with_name("corpus.jsonl")
 
-def load_dataset():
-    """Return (texts, labels) with 1 = genuine, 0 = fake."""
+# The curated samples are split once, deterministically and stratified by
+# quadrant: half may be used to teach the model the academic/plain registers
+# that PUBHEALTH lacks, half is sealed as the probe and never trained on.
+PROBE_SEED = 42
+PROBE_FRACTION = 0.5
+
+# How much of training the adaptation half is allowed to represent. PUBHEALTH
+# is ~6k claim-style samples; without weighting, a few dozen article-style
+# samples are statistically invisible.
+#
+# This is set a priori, NOT tuned against the probe. Raising it until the
+# probe score peaks would turn the probe into a validation set and destroy the
+# only unbiased read we have on register generalisation.
+ADAPTATION_SHARE = 0.25
+
+# PUBHEALTH is OFF by default. It is real, large and well-labelled, and it
+# still makes this model worse at its actual job -- see PUBHEALTH_FINDING in
+# the README. Its "false" class is mostly incorrect *facts* (a senator's
+# voting record, a chain email) rather than health-misinformation *rhetoric*,
+# and its genuine class outnumbers fake 2:1, so a model trained on it acquires
+# a strong genuine prior and classifies "drinking bleach cures cancer" as
+# genuine at 53%.
+#
+# The corpus, the builder and the probe all stay: the probe is what caught
+# this, and the finding is the useful output of Phase 1. Enable the corpus to
+# reproduce or to work on closing the gap.
+USE_CORPUS = os.environ.get("BIOVERITAS_USE_CORPUS", "0") == "1"
+
+
+def _all_curated():
     texts = GENUINE_ARTICLES + FAKE_ARTICLES
     labels = [1] * len(GENUINE_ARTICLES) + [0] * len(FAKE_ARTICLES)
+    quadrants = (
+        ["genuine_academic"] * len(GENUINE_ACADEMIC)
+        + ["genuine_plain"] * len(GENUINE_PLAIN)
+        + ["fake_academic"] * len(FAKE_ACADEMIC)
+        + ["fake_conspiracy"] * len(FAKE_CONSPIRACY)
+    )
+    return texts, labels, quadrants
+
+
+def _curated_split():
+    """Deterministic, quadrant-stratified split into (adaptation, probe)."""
+    texts, labels, quadrants = _all_curated()
+    buckets = {}
+    for i, quadrant in enumerate(quadrants):
+        buckets.setdefault(quadrant, []).append(i)
+
+    rng = random.Random(PROBE_SEED)
+    adapt_idx, probe_idx = [], []
+    for quadrant in sorted(buckets):
+        indices = sorted(buckets[quadrant])
+        rng.shuffle(indices)
+        cut = int(len(indices) * (1 - PROBE_FRACTION))
+        adapt_idx.extend(indices[:cut])
+        probe_idx.extend(indices[cut:])
+
+    pick = lambda idx: ([texts[i] for i in idx], [labels[i] for i in idx],
+                        [quadrants[i] for i in idx])
+    return pick(sorted(adapt_idx)), pick(sorted(probe_idx))
+
+
+def load_probe():
+    """The sealed half of the curated samples, as a held-out diagnostic.
+
+    These answer one question -- "does the model still confuse register with
+    truth?" -- and that answer only means something on data the model has
+    never seen. Never train on these, and never tune a hyper-parameter to
+    maximise a score against them.
+    """
+    _, probe = _curated_split()
+    return probe
+
+
+def load_adaptation_set():
+    """The half of the curated samples that may be trained on."""
+    adapt, _ = _curated_split()
+    return adapt
+
+
+def load_corpus():
+    """Load the PUBHEALTH-derived corpus, or None if unavailable/disabled."""
+    if not (USE_CORPUS and CORPUS_PATH.exists()):
+        return None
+    texts, labels = [], []
+    with CORPUS_PATH.open() as handle:
+        for line in handle:
+            record = json.loads(line)
+            texts.append(record["text"])
+            labels.append(record["label"])
     return texts, labels
+
+
+def load_dataset():
+    """Return (texts, labels) for training, 1 = genuine, 0 = fake.
+
+    PUBHEALTH supplies volume; the adaptation half of the curated set supplies
+    the academic and plain registers PUBHEALTH does not contain. Without the
+    second part the model scores near chance on journal-style prose -- which
+    cross-validation on PUBHEALTH alone does not reveal, because that prose is
+    absent from PUBHEALTH's own test folds too.
+    """
+    corpus = load_corpus()
+    adapt_texts, adapt_labels, _ = load_adaptation_set()
+
+    if corpus is None:
+        # No corpus built yet: train on every curated sample so a fresh clone
+        # still works. The probe is meaningless in this mode, and
+        # training_source() says so.
+        texts, labels, _ = _all_curated()
+        return texts, labels
+
+    corpus_texts, corpus_labels = corpus
+    repeats = max(
+        1,
+        round(
+            (ADAPTATION_SHARE * len(corpus_texts))
+            / max(1, len(adapt_texts) * (1 - ADAPTATION_SHARE))
+        ),
+    )
+    return (
+        list(corpus_texts) + adapt_texts * repeats,
+        list(corpus_labels) + adapt_labels * repeats,
+    )
+
+
+def training_source():
+    if load_corpus() is not None:
+        return "corpus.jsonl (PUBHEALTH) + curated adaptation half"
+    if CORPUS_PATH.exists():
+        return "curated samples (corpus present but disabled; set BIOVERITAS_USE_CORPUS=1)"
+    return "curated samples (no corpus built)"
 
 
 def quadrant_counts():
