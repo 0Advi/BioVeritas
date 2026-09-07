@@ -82,6 +82,63 @@ rhetoric in the fake class, and academic-register text in **both** classes.
 Adding PubMed abstracts as genuine-only would not fix it — it would reintroduce
 the original style confound with a new source.
 
+## Claim verification (`POST /verify`)
+
+Everything else in this project judges *how text is written*. This endpoint
+checks what it *says*: it extracts assertions, retrieves PubMed abstracts on
+each one, and runs entailment to decide whether the literature supports,
+refutes, or does not address it — returning the abstract and a PMID link so
+you can read the source yourself.
+
+```bash
+curl -X POST localhost:5001/verify -H 'Content-Type: application/json' \
+  -d '{"text": "Vaccines cause autism in children."}'
+```
+
+```
+verdict: REFUTED
+  [refutes] relevance 0.64  PMID 24814559
+  Vaccines are not associated with autism: an evidence-based meta-analysis
+  https://pubmed.ncbi.nlm.nih.gov/24814559/
+```
+
+Separate from `/predict` on purpose: each claim costs a search, a fetch and
+several inference passes — about 45s for two claims, against under a second
+for `/predict`.
+
+### What it can and cannot do
+
+It works when the literature has actually addressed a claim. Well-known
+misinformation ("vaccines cause autism") is refuted with real citations.
+
+**It does not refute novel fabrications.** The roadmap's acceptance criterion
+was that the fabricated-Lancet arsenic claim be *refuted with a citation*. It
+is not: it returns `unaddressed`, because no paper exists that specifically
+rebuts "homeopathic arsenic increases pancreatic cancer survival". The
+literature does not pre-emptively refute inventions. That is a real limit of
+retrieval-plus-entailment, not a tuning problem — so the endpoint says
+`unaddressed` rather than manufacturing a verdict.
+
+Verdicts: `refuted`, `supported`, `unaddressed` (relevant papers found, none
+decisive), `no_relevant_evidence` (retrieved papers are off topic),
+`no_evidence_found` (nothing retrieved), `unavailable` (PubMed unreachable or
+the model stack is missing). The last is deliberately distinct from the others:
+a retrieval failure must never read as absence of evidence.
+
+### Why relevance is gated
+
+An NLI model reads an *unrelated* premise as a contradiction. Before the
+relevance gate existed, this pipeline reported "drinking bleach cures cancer"
+as **refuted — citing papers on sunscreen and tooth-whitening**. Confident
+false refutation is worse than no answer, because the same mechanism fires on
+true claims. Evidence must now clear a topical-similarity threshold against the
+article's title and abstract opening before its stance counts. Observed
+separation: spurious matches 0.18–0.28, genuine ones 0.35–0.73.
+
+Support is also weaker evidence than refutation here: NLI models are
+conservative about entailment, so a true claim often reads as neutral against
+an abstract that supports it only indirectly.
+
 ## Semantic backend (optional)
 
 TF-IDF matches shared tokens, so it cannot see that two sentences mean the
@@ -215,6 +272,7 @@ ensemble is used.
 |---|---|
 | `GET /` | Web UI |
 | `POST /predict` | `{"text": "..."}` → verdict, per-sentence scores, signals, explanation, coverage |
+| `POST /verify` | `{"text": "..."}` → per-claim verdicts with PubMed citations (slow; needs the optional stack) |
 | `GET /model-info` | Cross-validated metrics, dataset composition, stated limitations |
 | `GET /health` | Liveness check |
 
