@@ -39,3 +39,8 @@ Thumbs.db
 
 # uv
 uv.lock
+
+# Corpus build artefacts - regenerate with build_corpus.py
+data/
+corpus.jsonl
+evaluation-report.json

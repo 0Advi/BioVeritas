@@ -267,3 +267,58 @@ def test_model_info_reports_metrics_and_limitations(client):
     assert 0 < payload["metrics"]["accuracy"] < 1, "a perfect score would signal leakage"
     assert len(payload["classifiers"]) == 3
     assert payload["limitations"], "the tool must state what it cannot do"
+
+
+# --- corpus and probe integrity ------------------------------------------
+
+def test_probe_and_adaptation_sets_do_not_overlap():
+    """The probe is worthless the moment a sample leaks into training."""
+    from dataset import load_adaptation_set, load_probe
+
+    probe_texts, _, _ = load_probe()
+    adapt_texts, _, _ = load_adaptation_set()
+    overlap = {t.strip().lower() for t in probe_texts} & {
+        t.strip().lower() for t in adapt_texts
+    }
+    assert not overlap, f"{len(overlap)} samples appear in both halves"
+
+
+def test_probe_covers_all_four_quadrants():
+    from dataset import load_probe
+
+    _, _, quadrants = load_probe()
+    assert set(quadrants) == {
+        "genuine_academic",
+        "genuine_plain",
+        "fake_academic",
+        "fake_conspiracy",
+    }
+
+
+def test_corpus_is_opt_in():
+    """PUBHEALTH must stay disabled by default; it regresses the probe."""
+    import os
+
+    import dataset
+
+    assert dataset.USE_CORPUS == (
+        os.environ.get("BIOVERITAS_USE_CORPUS", "0") == "1"
+    )
+
+
+def test_dangerous_claims_are_still_rejected(client):
+    """Guard the core safety behaviour against a training-data change.
+
+    A PUBHEALTH-trained model scored this as genuine at 53%. Whatever the
+    corpus becomes, this must not regress.
+    """
+    for text in [
+        "Doctors are hiding that drinking bleach cures cancer instantly and Big "
+        "Pharma suppresses this miracle cure from the public.",
+        "A randomized controlled trial published in The Lancet found that homeopathic "
+        "dilutions of arsenic increased five-year survival in stage IV pancreatic "
+        "cancer patients by 340% compared to chemotherapy.",
+    ]:
+        _, data = analyze(client, text)
+        assert data["overall_prediction"] == "Fake", f"regression on: {text[:50]}"
+        assert data["credibility_score"] < 50

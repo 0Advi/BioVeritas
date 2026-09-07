@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+
+      # The corpora are downloaded lazily on first use, which would otherwise
+      # happen inside a test and look like a hang.
+      - name: Cache NLTK data
+        uses: actions/cache@v4
+        with:
+          path: ~/nltk_data
+          key: nltk-${{ runner.os }}-v1
+
+      - name: Fetch NLTK corpora
+        run: python -c "import nltk; [nltk.download(p, quiet=True) for p in ('punkt','punkt_tab','stopwords','wordnet')]"
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+      # The probe is the check that catches register regressions, which
+      # accuracy alone hides. Publishing it makes a regression visible in the
+      # run rather than something you have to go looking for.
+      - name: Evaluation report
+        run: python evaluate.py --json evaluation-report.json
+
+      - name: Upload evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: evaluation-report.json
