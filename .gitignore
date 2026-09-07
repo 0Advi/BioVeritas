@@ -44,3 +44,7 @@ uv.lock
 data/
 corpus.jsonl
 evaluation-report.json
+
+# Optional embedding backend
+.venv-embed/
+model-embed.pkl
