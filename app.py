@@ -171,10 +171,12 @@ def model_info():
     trust than it has earned.
     """
     from dataset import quadrant_counts
+    from model_train import active_backend
 
     return jsonify(
         {
             "metrics": classifier.metrics,
+            "backend": active_backend(),
             "dataset": quadrant_counts(),
             "classifiers": ["LogisticRegression", "LinearSVC (calibrated)", "RandomForest"],
             "limitations": [
