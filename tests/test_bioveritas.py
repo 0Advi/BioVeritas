@@ -377,3 +377,100 @@ def test_embeddings_see_through_paraphrase():
         f"paraphrase similarity {paraphrase:.2f} should clearly exceed "
         f"unrelated {unrelated:.2f}"
     )
+
+
+# --- claim-level verification --------------------------------------------
+
+def test_claim_extraction_keeps_assertions_and_drops_questions():
+    from evidence import EvidenceChecker
+
+    claims = EvidenceChecker().extract_claims(
+        "Does the vaccine work? "
+        "Statin therapy reduces cardiovascular events in high-risk adults. "
+        "Introduction."
+    )
+    assert any("Statin" in c for c in claims)
+    assert not any(c.endswith("?") for c in claims)
+    assert not any(c.strip() == "Introduction." for c in claims)
+
+
+def test_query_omits_study_design_words():
+    """Querying PubMed for study design retrieves the methods literature.
+
+    An earlier version produced `"randomized controlled trial" AND cancer AND
+    published` for the arsenic claim and matched generic RCT papers.
+    """
+    from evidence import EvidenceChecker
+
+    query = EvidenceChecker().build_query(
+        "A randomized controlled trial published in The Lancet found that homeopathic "
+        "dilutions of arsenic increase survival in pancreatic cancer."
+    )
+    lowered = query.lower()
+    for banned in ["randomized", "controlled trial", "published", "journal"]:
+        assert banned not in lowered, f"{banned!r} should not drive retrieval: {query}"
+    assert "homeopathic" in lowered or "pancreatic" in lowered
+
+
+def test_off_topic_evidence_cannot_refute(monkeypatch):
+    """The failure that mattered most during development.
+
+    NLI reads an unrelated premise as a contradiction, so before the relevance
+    gate existed the pipeline reported "drinking bleach cures cancer" as
+    REFUTED while citing papers on sunscreen and tooth-whitening. Confident
+    false refutation is worse than no answer.
+    """
+    import evidence as ev
+
+    checker = ev.EvidenceChecker()
+    monkeypatch.setattr(ev, "is_available", lambda: True)
+    monkeypatch.setattr(
+        checker,
+        "retrieve",
+        lambda query, count=3: [
+            {
+                "pmid": "29086472",
+                "title": "Toxicological impact of the sunscreen ingredient oxybenzone",
+                "abstract": "Oxybenzone absorption raises safety questions in sunscreen use.",
+                "url": "https://pubmed.ncbi.nlm.nih.gov/29086472/",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        checker,
+        "_best_passage",
+        lambda nli, article, claim: (
+            {"entailment": 0.0, "neutral": 0.0, "contradiction": 1.0},
+            article["abstract"],
+            0.19,  # below RELEVANCE_THRESHOLD
+        ),
+    )
+    monkeypatch.setattr(ev._NLI, "get", classmethod(lambda cls, *a, **k: object()))
+
+    result = checker.assess_claim("Drinking bleach cures cancer with no side effects.")
+    assert result["verdict"] == "no_relevant_evidence"
+    assert result["evidence"][0]["stance"] == "off_topic"
+
+
+def test_retrieval_failure_is_not_reported_as_absence_of_evidence(monkeypatch):
+    import evidence as ev
+
+    checker = ev.EvidenceChecker()
+    monkeypatch.setattr(ev, "is_available", lambda: True)
+    monkeypatch.setattr(checker, "retrieve", lambda query, count=3: None)
+
+    result = checker.assess_claim("Statin therapy reduces cardiovascular events.")
+    assert result["verdict"] == "unavailable"
+    assert "could not be reached" in result["reason"]
+
+
+def test_verify_endpoint_reports_when_stack_is_missing(client):
+    import app as app_module
+    import evidence as ev
+
+    response = client.post("/verify", json={"text": "Statin therapy reduces events in adults."})
+    if app_module.evidence is None or not ev.is_available():
+        assert response.status_code == 503
+        assert "requirements-embeddings" in response.get_json()["error"]
+    else:
+        assert response.status_code in (200, 500)

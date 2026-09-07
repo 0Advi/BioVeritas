@@ -7,6 +7,11 @@ from model_train import MedicalArticleClassifier
 from preprocess import TextPreprocessor
 from signals import analyze_signals
 
+try:
+    import evidence
+except ImportError:  # pragma: no cover - evidence is optional
+    evidence = None
+
 app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "dev-secret-key-change-in-production")
 
@@ -163,6 +168,56 @@ def predict():
         return jsonify({"error": f"Analysis failed: {exc}"}), 500
 
 
+@app.route("/verify", methods=["POST"])
+def verify():
+    """Check individual claims against retrieved PubMed abstracts.
+
+    Deliberately separate from /predict. Each claim costs a PubMed search, an
+    abstract fetch and several inference passes, so this takes tens of seconds
+    where /predict takes under one. Folding it into /predict would make every
+    request pay for a check most callers do not want.
+    """
+    if evidence is None or not evidence.is_available():
+        return (
+            jsonify(
+                {
+                    "error": "Claim verification needs the optional model stack. "
+                    "Install it with: pip install -r requirements-embeddings.txt"
+                }
+            ),
+            503,
+        )
+
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if len(text) < MIN_ARTICLE_LENGTH:
+        return (
+            jsonify(
+                {"error": f"Provide at least {MIN_ARTICLE_LENGTH} characters to verify."}
+            ),
+            400,
+        )
+    if len(text) > MAX_ARTICLE_LENGTH:
+        return jsonify({"error": "Text is too long to verify."}), 400
+
+    try:
+        checker = _evidence_checker()
+        return jsonify(checker.check_article(text))
+    except Exception as exc:
+        app.logger.exception("Verification failed")
+        return jsonify({"error": f"Verification failed: {exc}"}), 500
+
+
+_checker = None
+
+
+def _evidence_checker():
+    global _checker
+    if _checker is None:
+        _checker = evidence.EvidenceChecker()
+    return _checker
+
+
 @app.route("/model-info", methods=["GET"])
 def model_info():
     """Expose how the model was built and how well it actually scores.
@@ -179,8 +234,11 @@ def model_info():
             "backend": active_backend(),
             "dataset": quadrant_counts(),
             "classifiers": ["LogisticRegression", "LinearSVC (calibrated)", "RandomForest"],
+            "claim_verification": bool(evidence and evidence.is_available()),
             "limitations": [
-                "Judges how text is written, not whether its claims are true.",
+                "The credibility score judges how text is written, not whether its "
+                "claims are true; POST /verify checks individual claims against "
+                "PubMed abstracts.",
                 "Literature coverage shows topic presence only; it does not verify claims.",
                 "Trained on a small curated corpus, so unfamiliar topics are less reliable.",
             ],
