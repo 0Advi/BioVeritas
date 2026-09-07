@@ -82,6 +82,50 @@ rhetoric in the fake class, and academic-register text in **both** classes.
 Adding PubMed abstracts as genuine-only would not fix it — it would reintroduce
 the original style confound with a new source.
 
+## Semantic backend (optional)
+
+TF-IDF matches shared tokens, so it cannot see that two sentences mean the
+same thing:
+
+| Input | TF-IDF | Embeddings |
+|---|---|---|
+| "Drinking bleach cures cancer instantly" | Fake, 25% | Fake, 25% |
+| "Sodium hypochlorite ingestion eliminates malignant neoplasms" | **Genuine, 52%** | **Fake, 48%** |
+
+That blindness is what made the PUBHEALTH corpus unusable in Phase 1. Trained
+on fact-checked headlines, a TF-IDF model had simply never seen journal
+vocabulary. A biomedical encoder transfers across register instead:
+
+| Probe quadrant | TF-IDF + PUBHEALTH | Embeddings + PUBHEALTH |
+|---|---|---|
+| genuine, academic | 93% | 60% |
+| genuine, plain | 100% | 100% |
+| fake, academic | **15%** | **92%** |
+| fake, conspiratorial | 54% | 92% |
+| **overall** | **68%** | **85.7%** |
+
+Both figures are on the sealed probe, never trained on.
+
+```bash
+pip install -r requirements-embeddings.txt
+python3 build_corpus.py
+BIOVERITAS_USE_CORPUS=1 python3 model_train.py
+```
+
+The backend is chosen automatically: embeddings when torch and transformers
+are importable, TF-IDF otherwise, so a plain install still works. Force either
+with `BIOVERITAS_BACKEND=tfidf|embeddings` — an explicit `embeddings` that
+cannot be satisfied raises rather than silently downgrading.
+
+Costs: ~2GB of dependencies, a ~400MB model download on first use, and roughly
+24ms per text to encode. Per-term explanations are unavailable on this backend,
+since embedding dimensions have no readable names.
+
+**Remaining weakness:** genuine-academic accuracy is 60%, so real research is
+still flagged as fake about 40% of the time. The corpus has no academic-register
+*genuine* text — PUBHEALTH's true class is health-news headlines. That is a data
+gap, not a model gap.
+
 ## Model performance
 
 Measured by 5-fold stratified cross-validation over 110 labelled samples:

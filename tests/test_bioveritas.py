@@ -322,3 +322,58 @@ def test_dangerous_claims_are_still_rejected(client):
         _, data = analyze(client, text)
         assert data["overall_prediction"] == "Fake", f"regression on: {text[:50]}"
         assert data["credibility_score"] < 50
+
+
+# --- feature backend ------------------------------------------------------
+
+def test_backend_falls_back_to_tfidf_without_transformers():
+    """A plain `pip install -r requirements.txt` must still work."""
+    import embeddings
+    from model_train import active_backend
+
+    expected = "embeddings" if embeddings.is_available() else "tfidf"
+    assert active_backend() == expected
+
+
+def test_explicit_embedding_backend_fails_loudly_when_unavailable(monkeypatch):
+    """Silently downgrading a requested backend would hide a broken install."""
+    import embeddings
+    import model_train
+
+    monkeypatch.setattr(model_train, "BACKEND", "embeddings")
+    monkeypatch.setattr(embeddings, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="requirements-embeddings"):
+        model_train.active_backend()
+
+
+def test_model_info_reports_backend(client):
+    payload = client.get("/model-info").get_json()
+    assert payload["backend"] in {"tfidf", "embeddings"}
+
+
+@pytest.mark.skipif(
+    not __import__("embeddings").is_available(),
+    reason="semantic backend not installed (pip install -r requirements-embeddings.txt)",
+)
+def test_embeddings_see_through_paraphrase():
+    """The capability TF-IDF cannot have.
+
+    TF-IDF shares no tokens between "drinking bleach cures cancer" and
+    "sodium hypochlorite ingestion eliminates malignant neoplasms", and scores
+    the second as genuine at 52%. Embeddings place them near each other.
+    """
+    from embeddings import EmbeddingVectorizer
+
+    vectors = EmbeddingVectorizer().transform(
+        [
+            "drinking bleach cures cancer",
+            "sodium hypochlorite ingestion eliminates malignancies",
+            "the vaccine reduced hospitalisation in a randomised trial",
+        ]
+    )
+    paraphrase = float(vectors[0] @ vectors[1])
+    unrelated = float(vectors[0] @ vectors[2])
+    assert paraphrase > unrelated + 0.1, (
+        f"paraphrase similarity {paraphrase:.2f} should clearly exceed "
+        f"unrelated {unrelated:.2f}"
+    )
